@@ -1,63 +1,65 @@
-# Simulateur de dynamique du véhicule : sous-virage, survirage, tête-à-queue
+# Vehicle dynamics simulator: understeer, oversteer and spins
 
-Projet SYSMER 2A / 3A, Camille Berta et Enzo Cherif.
+SYSMER 2A / 3A project, Camille Berta and Enzo Cherif.
 
-Le projet part du compte rendu de dynamique du véhicule ([`rapport/`](rapport/)) et de l'application MATLAB écrite en
-2A. La version actuelle est un simulateur en Python ([`python/`](python/)). Il reprend le modèle bicyclette du
-rapport et ajoute ce qu'il faut pour suivre une voiture jusqu'à la perte de contrôle : des pneus non linéaires,
-les transferts de charge, le freinage et l'accélération, les aides à la conduite et un conducteur qui contre-braque.
+The project starts from the vehicle dynamics report ([`rapport/`](rapport/), in French) and the MATLAB application
+written in the second year. The current version is a Python simulator ([`python/`](python/)). It keeps the bicycle
+model of the report and adds what is needed to follow a car all the way to a loss of control: nonlinear tyres, load
+transfer, braking and acceleration, driver aids, and a driver who countersteers.
 
-Ce document présente le modèle, ses équations et les résultats. Le mode d'emploi détaillé est dans
+This document presents the model, its equations and the results. Detailed usage instructions are in
 [`python/README.md`](python/README.md).
 
-![Interface du simulateur : BMW M4 CS sans aides, conducteur expert en glissade](docs/figures/10_appli_m4cs.png)
+![Simulator interface: BMW M4 CS without aids, expert driver in a slide](docs/figures/10_appli_m4cs.png)
 
-*L'interface pendant une accélération en sortie de virage avec la BMW M4 CS, sans aides. L'arrière décroche vers
-7,5 s. Le conducteur expert contre-braque jusqu'à −30° et rattrape la voiture.*
+*The interface during an acceleration out of a bend in the BMW M4 CS, with the aids off. The rear lets go at about
+7.5 s. The expert driver countersteers up to −30° and catches the car.*
 
-## Sommaire
+## Contents
 
-1. [Modèle bicyclette](#1-modèle-bicyclette)
-2. [Équations du mouvement](#2-équations-du-mouvement)
-3. [Stabilité en régime linéaire](#3-stabilité-en-régime-linéaire)
-4. [Pneumatiques](#4-pneumatiques)
-5. [Charges sur les roues et renversement](#5-charges-sur-les-roues-et-renversement)
-6. [Freinage, moteur et aides à la conduite](#6-freinage-moteur-et-aides-à-la-conduite)
-7. [Conducteur expert](#7-conducteur-expert)
-8. [Manœuvres et critères](#8-manœuvres-et-critères)
-9. [Véhicules](#9-véhicules)
-10. [Vérification du modèle](#10-vérification-du-modèle)
-11. [Résultats](#11-résultats)
-12. [Limites](#12-limites)
-13. [Organisation du dépôt](#13-organisation-du-dépôt)
+1. [Bicycle model](#1-bicycle-model)
+2. [Equations of motion](#2-equations-of-motion)
+3. [Stability in the linear range](#3-stability-in-the-linear-range)
+4. [Tyres](#4-tyres)
+5. [Wheel loads and rollover](#5-wheel-loads-and-rollover)
+6. [Braking, engine and driver aids](#6-braking-engine-and-driver-aids)
+7. [Expert driver](#7-expert-driver)
+8. [Manoeuvres and criteria](#8-manoeuvres-and-criteria)
+9. [Vehicles](#9-vehicles)
+10. [Model verification](#10-model-verification)
+11. [Results](#11-results)
+12. [Limits](#12-limits)
+13. [Repository layout](#13-repository-layout)
 
-## 1. Modèle bicyclette
+## 1. Bicycle model
 
-Les deux roues de chaque essieu sont regroupées en une seule, au milieu de l'essieu. Le véhicule est un corps
-rigide qui se déplace dans le plan, avec trois degrés de liberté : avancer, déraper, tourner sur lui-même.
+The two wheels of each axle are merged into a single wheel at the middle of the axle. The vehicle is a rigid body
+moving in the plane, with three degrees of freedom: moving forward, sliding sideways, and turning about itself.
 
-![Modèle bicyclette vu de dessus](docs/figures/01_schema_bicyclette.png)
+![Bicycle model seen from above](docs/figures/01_schema_bicyclette.png)
 
-| Symbole | Signification |
+The notation is the report's:
+
+| Symbol | Meaning |
 |---|---|
-| $u$ | vitesse du centre de gravité G |
-| $\delta$ | dérive du véhicule : angle entre la vitesse de G et l'axe du véhicule |
-| $\delta_f$, $\delta_r$ | angles de dérive des pneus avant (en A) et arrière (en B) |
-| $\beta$ | braquage des roues avant |
-| $\theta$, $\dot\theta$ | cap et vitesse de lacet |
-| $L_f$, $L_r$, $L = L_f + L_r$ | distances de G à l'essieu avant et à l'essieu arrière ; empattement |
-| $m$, $I_z$ | masse et moment d'inertie autour de l'axe vertical passant par G |
-| $C_f$, $C_r$ | rigidités de dérive des essieux avant et arrière |
-| $F_f$, $F_r$ | forces latérales des pneus avant et arrière |
-| $F_{xf}$, $F_{xr}$ | forces longitudinales (freinage ou traction) |
-| $h$, $v$ | hauteur du centre de gravité, voie (écartement des roues) |
-| $\mu$ | adhérence de la route : 1 sur sec, 0,7 mouillé, 0,3 neige, 0,1 verglas |
+| $u$ | speed of the centre of gravity G |
+| $\delta$ | vehicle sideslip: angle between the velocity of G and the vehicle axis |
+| $\delta_f$, $\delta_r$ | slip angles of the front tyre (at A) and the rear tyre (at B) |
+| $\beta$ | steering angle of the front wheels |
+| $\theta$, $\dot\theta$ | heading and yaw rate |
+| $L_f$, $L_r$, $L = L_f + L_r$ | distances from G to the front and rear axles; wheelbase |
+| $m$, $I_z$ | mass and moment of inertia about the vertical axis through G |
+| $C_f$, $C_r$ | cornering stiffnesses of the front and rear axles |
+| $F_f$, $F_r$ | lateral forces of the front and rear tyres |
+| $F_{xf}$, $F_{xr}$ | longitudinal forces (braking or traction) |
+| $h$, $v$ | height of the centre of gravity, track width |
+| $\mu$ | road grip: 1 dry, 0.7 wet, 0.3 snow, 0.1 ice |
 
-## 2. Équations du mouvement
+## 2. Equations of motion
 
-### Ce que fait le rapport
+### What the report does
 
-Le rapport applique le principe fondamental de la dynamique et suppose les angles petits. Il obtient :
+The report applies Newton's second law and assumes small angles. It obtains:
 
 $$
 \ddot\theta = \frac{L_f F_f - L_r F_r}{I_z}, \qquad
@@ -69,7 +71,7 @@ $$
 \delta_r = \delta - \frac{L_r\dot\theta}{u} \qquad (11,\ 12)
 $$
 
-Avec des pneus linéaires, $F_f = -C_f\,\delta_f$ et $F_r = -C_r\,\delta_r$ (13), le système devient linéaire :
+With linear tyres, $F_f = -C_f\,\delta_f$ and $F_r = -C_r\,\delta_r$ (13), the system becomes linear:
 
 $$
 \begin{pmatrix}\ddot\theta\\ \dot\delta\end{pmatrix} = A\begin{pmatrix}\dot\theta\\ \delta\end{pmatrix} + B\,\beta,
@@ -82,13 +84,13 @@ A = \begin{pmatrix}
 B = \begin{pmatrix}\dfrac{C_f L_f}{I_z}\\[2ex] \dfrac{C_f}{m u}\end{pmatrix} \qquad (15)
 $$
 
-### Ce que calcule le simulateur
+### What the simulator computes
 
-Pour aller jusqu'au tête-à-queue, la dérive dépasse largement 10° : l'hypothèse des petits angles ne tient plus.
-Le simulateur garde donc les sinus et les cosinus. La vitesse $u$ devient une variable, car la voiture freine et
-accélère.
+To follow a car into a spin, the sideslip goes far beyond 10°, so the small-angle assumption no longer holds. The
+simulator therefore keeps the sines and cosines. The speed $u$ becomes a state variable, because the car brakes
+and accelerates.
 
-Les angles de dérive des pneus viennent directement de la vitesse de chaque essieu :
+The tyre slip angles come directly from the velocity of each axle:
 
 $$
 \delta_f = \operatorname{atan2}\left(u\sin\delta + L_f\dot\theta,\ u\cos\delta\right) - \beta,
@@ -96,8 +98,8 @@ $$
 \delta_r = \operatorname{atan2}\left(u\sin\delta - L_r\dot\theta,\ u\cos\delta\right)
 $$
 
-Les forces des pneus sont projetées dans le repère du véhicule. La roue avant est tournée de $\beta$, et l'air
-freine la voiture ($F_{aero}$, partie 6) :
+The tyre forces are projected into the vehicle frame. The front wheel is turned by $\beta$, and air drag slows the
+car ($F_{aero}$, section 6):
 
 $$
 F_X = F_{xf}\cos\beta - F_f\sin\beta + F_{xr} - F_{aero},
@@ -109,7 +111,7 @@ $$
 M_z = L_f\left(F_f\cos\beta + F_{xf}\sin\beta\right) - L_r F_r
 $$
 
-Le principe fondamental, écrit dans le repère de la vitesse, donne les trois équations intégrées par le simulateur :
+Newton's second law, written in the velocity frame, gives the three equations the simulator integrates:
 
 $$
 \boxed{\
@@ -121,27 +123,27 @@ $$
 \ }
 $$
 
-Avec $F_X = 0$, la deuxième équation redonne l'équation (7) du rapport :
+With $F_X = 0$, the second equation gives back equation (7) of the report:
 
 $$
 \dot\delta = \frac{F_r\cos\delta + F_f\cos(\beta+\delta)}{m u} - \dot\theta \qquad (7)
 $$
 
-Linéarisées, ces équations redonnent le système (15).
+Linearised, these equations give back system (15).
 
-La position s'obtient en intégrant la vitesse dans le repère de la route :
+The position is obtained by integrating the velocity in the road frame:
 
 $$
 \dot x_G = u\cos(\theta + \delta), \qquad \dot y_G = u\sin(\theta + \delta)
 $$
 
-L'intégration utilise un schéma d'Euler explicite, avec un pas de 1 ms par défaut. En dessous de 5 km/h, la
-voiture suit un modèle cinématique (roulement sans glissement), car le terme en $1/u$ diverge à l'arrêt.
+Integration uses an explicit Euler scheme with a 1 ms time step by default. Below 5 km/h, the car follows a
+kinematic model (rolling without slip), because the $1/u$ term blows up at standstill.
 
-## 3. Stabilité en régime linéaire
+## 3. Stability in the linear range
 
-C'est l'analyse de la partie 4 du rapport. La voiture est stable si les deux valeurs propres de $A$ ont une
-partie réelle négative, donc si :
+This is the analysis of section 4 of the report. The car is stable if both eigenvalues of $A$ have a negative real
+part, that is if:
 
 $$
 \lambda_1 + \lambda_2 = -\frac{C_f L_f^2 + C_r L_r^2}{u I_z} - \frac{C_f + C_r}{m u} < 0
@@ -153,20 +155,20 @@ $$
 \qquad (20)
 $$
 
-La somme est toujours négative. Le signe du produit dépend de :
+The sum is always negative. The sign of the product depends on:
 
 $$
 \xi_1 = L_r C_r - L_f C_f
 $$
 
-- Si $\xi_1 > 0$, la voiture est sous-vireuse et toujours stable en régime linéaire.
-- Si $\xi_1 < 0$, la voiture est survireuse et devient instable au-delà de :
+- If $\xi_1 > 0$, the car understeers and is always stable in the linear range.
+- If $\xi_1 < 0$, the car oversteers and becomes unstable above:
 
 $$
 u_{crit} = \sqrt{\frac{L^2 C_f C_r}{m\,(L_f C_f - L_r C_r)}} \qquad (21)
 $$
 
-En régime établi, la vitesse de lacet obtenue pour un braquage $\beta$ vaut :
+In steady state, the yaw rate obtained for a steering angle $\beta$ is:
 
 $$
 \frac{\dot\theta}{\beta} = \frac{u}{L + K u^2},
@@ -174,343 +176,339 @@ $$
 K = \frac{m\,(L_r C_r - L_f C_f)}{C_f C_r L}
 $$
 
-$K$ est le gradient de sous-virage. Une voiture sous-vireuse ($K > 0$) tourne de moins en moins quand la vitesse
-augmente. Pour une voiture survireuse ($K < 0$), le dénominateur s'annule à $u_{crit}$.
+$K$ is the understeer gradient. An understeering car ($K > 0$) turns less and less as speed increases. For an
+oversteering car ($K < 0$), the denominator goes to zero at $u_{crit}$.
 
-Cette analyse ne vaut que tant que les pneus restent dans leur zone linéaire. Une voiture avec $\xi_1 > 0$ peut
-quand même partir en survirage si l'arrière perd son adhérence au freinage ou à l'accélération. Les parties
-suivantes ajoutent ces effets.
+This analysis only holds while the tyres stay in their linear range. A car with $\xi_1 > 0$ can still oversteer if
+the rear loses grip under braking or acceleration. The next sections add these effects.
 
-## 4. Pneumatiques
+## 4. Tyres
 
-### Force latérale : modèle de Fiala
+### Lateral force: Fiala model
 
-Le rapport utilise un pneu linéaire, $F = -C\,\delta$, sans limite. Un vrai pneu sature : sa force plafonne à
-$\mu F_z$. Le simulateur utilise le modèle de la brosse de Fiala, avec $x = \tan\delta_i$ et
-$x_{max} = 3F_{y,max}/C$ :
+The report uses a linear tyre, $F = -C\,\delta$, with no limit. A real tyre saturates: its force levels off at
+$\mu F_z$. The simulator uses the Fiala brush model, with $x = \tan\delta_i$ and $x_{max} = 3F_{y,max}/C$:
 
 $$
 F_y =
 \begin{cases}
--C\,x + \dfrac{C^2}{3F_{y,max}}\,|x|\,x - \dfrac{C^3}{27F_{y,max}^2}\,x^3 & \text{si } |x| < x_{max}\\[2ex]
--F_{y,max}\,\operatorname{sign}(x) & \text{sinon}
+-C\,x + \dfrac{C^2}{3F_{y,max}}\,|x|\,x - \dfrac{C^3}{27F_{y,max}^2}\,x^3 & \text{if } |x| < x_{max}\\[2ex]
+-F_{y,max}\,\operatorname{sign}(x) & \text{otherwise}
 \end{cases}
 $$
 
-Pour les petits angles, la pente vaut $C$, comme dans le rapport. La force atteint ensuite son maximum
-$F_{y,max}$, qui dépend de la route.
+For small angles, the slope is $C$, as in the report. The force then reaches its maximum $F_{y,max}$, which depends
+on the road.
 
-### Cercle de friction
+### Friction circle
 
-Un pneu ne peut pas à la fois freiner fort et tenir le virage. La force totale reste dans un cercle de rayon
-$\mu F_z$ :
+A tyre cannot brake hard and hold the bend at the same time. The total force stays inside a circle of radius
+$\mu F_z$:
 
 $$
 F_{y,max} = \sqrt{(\mu F_z)^2 - F_x^2}
 $$
 
-![Courbe de Fiala et cercle de friction](docs/figures/02_pneu_fiala_cercle.png)
+![Fiala curve and friction circle](docs/figures/02_pneu_fiala_cercle.png)
 
-### Sensibilité à la charge
+### Load sensitivity
 
-Un pneu plus chargé adhère un peu moins par kilo. Pour une roue de charge $F_{z,i}$ et de charge statique
-$F_{z0,i}$, l'adhérence vaut $\mu F_{z,i}\left(1 + e - e\,F_{z,i}/F_{z0,i}\right)$, avec $e = 0{,}15$. La rigidité
-de dérive suit la charge de l'essieu : $C = C_0\,(F_z/F_{z0})^{0,7}$.
+A more heavily loaded tyre grips slightly less per kilogram. For a wheel with load $F_{z,i}$ and static load
+$F_{z0,i}$, the grip is $\mu F_{z,i}\left(1 + e - e\,F_{z,i}/F_{z0,i}\right)$, with $e = 0.15$. The cornering
+stiffness follows the axle load: $C = C_0\,(F_z/F_{z0})^{0.7}$.
 
-Les deux roues d'un essieu, chargées $F_z/2 \pm \Delta F$, donnent ensemble :
+The two wheels of an axle, loaded $F_z/2 \pm \Delta F$, give together:
 
 $$
-\text{capacité} = \mu\left[F_z(1+e) - e\,\frac{F_z^2/2 + 2\,\Delta F^2}{F_{z0}/2}\right]
+\text{capacity} = \mu\left[F_z(1+e) - e\,\frac{F_z^2/2 + 2\,\Delta F^2}{F_{z0}/2}\right]
 $$
 
-Le transfert latéral $\Delta F$ fait donc perdre de l'adhérence à l'essieu. C'est pour cela que l'essieu qui
-reprend le plus de roulis décroche en premier.
+The lateral transfer $\Delta F$ therefore costs the axle some grip. This is why the axle that takes the most roll
+moment lets go first.
 
-## 5. Charges sur les roues et renversement
+## 5. Wheel loads and rollover
 
-**Transfert longitudinal.** Au freinage, la charge passe de l'arrière vers l'avant :
+**Longitudinal transfer.** Under braking, load moves from the rear to the front:
 
 $$
 F_{zf} = F_{z0f} - \frac{m\,a_x h}{L}, \qquad F_{zr} = F_{z0r} + \frac{m\,a_x h}{L}
 $$
 
-Freiner allège l'arrière, qui peut alors décrocher : c'est le survirage au freinage.
+Braking unloads the rear, which can then let go: this is oversteer under braking.
 
-**Transfert latéral.** En virage, la charge passe des roues intérieures vers les roues extérieures. La part
-reprise par l'avant, $r_f$, dépend des barres antiroulis :
+**Lateral transfer.** In a bend, load moves from the inner wheels to the outer wheels. The share taken by the
+front, $r_f$, depends on the anti-roll bars:
 
 $$
 \Delta F_f = \frac{m\,|a_y|\,h\,r_f}{v}, \qquad \Delta F_r = \frac{m\,|a_y|\,h\,(1-r_f)}{v}
 $$
 
-**Renversement.** La roue intérieure d'un essieu décolle quand $\Delta F$ atteint la moitié de la charge de cet
-essieu. Pour la voiture entière, ce serait à $a_y = g\,v/(2h)$. Ici, chaque essieu reçoit sa part du transfert
-pour sa part du poids, donc l'essieu le moins favorisé décolle en premier :
+**Rollover.** The inner wheel of an axle lifts when $\Delta F$ reaches half that axle's load. For the whole car,
+that would be at $a_y = g\,v/(2h)$. Here each axle takes its share of the transfer for its share of the weight, so
+the least favoured axle lifts first:
 
 $$
-a_{y,renv} = \frac{g\,v}{2h}\,\min\left(\frac{F_{z0f}/mg}{r_f},\ \frac{F_{z0r}/mg}{1 - r_f}\right)
+a_{y,roll} = \frac{g\,v}{2h}\,\min\left(\frac{F_{z0f}/mg}{r_f},\ \frac{F_{z0r}/mg}{1 - r_f}\right)
 $$
 
-Le simulateur déclare un renversement quand une roue reste décollée au moins 0,3 s.
+The simulator reports a rollover when a wheel stays lifted for at least 0.3 s.
 
-## 6. Freinage, moteur et aides à la conduite
+## 6. Braking, engine and driver aids
 
-**Conducteur.** Un régulateur suit la vitesse demandée $u_c$ :
+**Driver.** A controller follows the requested speed $u_c$:
 
 $$
 a_{x,d} = \max\big(k_v\,(u_c - u) + \dot u_c,\ -g\big), \qquad k_v = 2\ \text{s}^{-1}
 $$
 
-**Moteur et air.** La force demandée est limitée par le couple (accélération maximale $a_{max}$ du véhicule) et
-par la puissance $P$, avec 15 % de pertes dans la transmission. Le conducteur compense la résistance de l'air :
+**Engine and air.** The requested force is limited by the torque (the vehicle's maximum acceleration $a_{max}$) and
+by the power $P$, with 15 % lost in the drivetrain. The driver makes up for air drag:
 
 $$
 F_{aero} = \tfrac12\,\rho\,S C_x\,u^2,
 \qquad
-F_x = \min\left(m\,a_{x,d} + F_{aero},\ m\,a_{max},\ \frac{0{,}85\,P}{u}\right)
+F_x = \min\left(m\,a_{x,d} + F_{aero},\ m\,a_{max},\ \frac{0.85\,P}{u}\right)
 $$
 
-$F_x$ est réparti entre les essieux. Au freinage, la répartition dépend du véhicule (55 à 70 % sur l'avant). À
-l'accélération, elle dépend de la transmission : traction, propulsion, ou 4x4 à 40/60.
+$F_x$ is split between the axles. Under braking, the split depends on the vehicle (55 to 70 % on the front). Under
+acceleration, it depends on the drivetrain: front-wheel drive, rear-wheel drive, or 4x4 at 40/60.
 
-**Avec les aides (ABS, antipatinage, ESP).**
+**With the aids (ABS, traction control, ESP).**
 
-- L'ABS limite le freinage à 90 % de la capacité de l'essieu avant et à 60 % de celle de l'arrière, pour garder du
-  guidage à l'arrière.
-- L'antipatinage et l'ESP limitent la traction pour laisser au pneu la force latérale dont le virage a besoin :
+- ABS limits braking to 90 % of the front axle's capacity and 60 % of the rear's, to keep some steering at the
+  rear.
+- Traction control and ESP limit the driving force to leave the tyre the lateral force the bend needs:
 
 $$
-F_{x,max} = \sqrt{(0{,}9\,\text{cap})^2 - F_{y,besoin}^2}, \qquad
-F_{y,besoin,f} = m\,|a_y|\,\frac{L_r}{L}, \qquad F_{y,besoin,r} = m\,|a_y|\,\frac{L_f}{L}
+F_{x,max} = \sqrt{(0.9\,\text{cap})^2 - F_{y,need}^2}, \qquad
+F_{y,need,f} = m\,|a_y|\,\frac{L_r}{L}, \qquad F_{y,need,r} = m\,|a_y|\,\frac{L_f}{L}
 $$
 
-**Sans les aides.**
+**Without the aids.**
 
-| Situation | Force longitudinale | Force latérale restante |
+| Situation | Longitudinal force | Remaining lateral force |
 |---|---|---|
-| Roue bloquée (freinage trop fort) | $-0{,}85\ \text{cap}$ | $0{,}05\ \text{cap}$ |
-| Roue qui patine (accélération trop forte) | $+0{,}85\ \text{cap}$ | $0{,}3\ \text{cap}$ |
+| Locked wheel (braking too hard) | $-0.85\ \text{cap}$ | $0.05\ \text{cap}$ |
+| Spinning wheel (accelerating too hard) | $+0.85\ \text{cap}$ | $0.3\ \text{cap}$ |
 
-Dans les deux cas, le pneu ne guide presque plus. Si cela arrive à l'arrière, la voiture part en tête-à-queue.
+In both cases, the tyre hardly steers any more. If this happens at the rear, the car spins.
 
-## 7. Conducteur expert
+## 7. Expert driver
 
-Avec l'option « conducteur expert », le braquage n'est plus imposé. Le conducteur réagit comme un pilote.
+With the "expert driver" option, the steering is no longer imposed. The driver reacts like a racing driver.
 
-**Il contre-braque.** Il garde les roues avant dans la direction où va l'avant de la voiture,
-$\varphi_f = \operatorname{atan2}(u\sin\delta + L_f\dot\theta,\ u\cos\delta)$, à l'angle près où le pneu
-donne 90 % de sa force :
+**Countersteering.** The driver keeps the front wheels pointing where the front of the car is going,
+$\varphi_f = \operatorname{atan2}(u\sin\delta + L_f\dot\theta,\ u\cos\delta)$, give or take the angle at which the
+tyre gives 90 % of its force:
 
 $$
-\beta_d = \operatorname{clip}\left(\beta_{consigne},\ \varphi_f - \alpha_{lim},\ \varphi_f + \alpha_{lim}\right),
-\qquad \alpha_{lim} = \arctan\frac{1{,}6\,F_{y,max}}{C_f}
+\beta_d = \operatorname{clip}\left(\beta_{input},\ \varphi_f - \alpha_{lim},\ \varphi_f + \alpha_{lim}\right),
+\qquad \alpha_{lim} = \arctan\frac{1.6\,F_{y,max}}{C_f}
 $$
 
-Le braquage est limité à ±35° aux roues. Les mains tournent au plus à 40°/s aux roues, soit environ 720°/s au
-volant.
+Steering is limited to ±35° at the wheels. The hands turn at most 40°/s at the wheels, about 720°/s at the
+steering wheel.
 
-**Il dose les pédales.** Il relâche l'accélérateur ou le frein quand la dérive dépasse 10°, et lâche complètement
-à 20° :
+**Pedal modulation.** The driver eases off the throttle or brake when the sideslip exceeds 10°, and lets go
+completely at 20°:
 
 $$
 F_x \leftarrow F_x \cdot \operatorname{clip}\left(2 - \frac{|\delta|}{10^\circ},\ 0,\ 1\right)
 $$
 
-## 8. Manœuvres et critères
+## 8. Manoeuvres and criteria
 
-Chaque manœuvre commence par un virage. Le braquage monte progressivement :
+Every manoeuvre starts with a bend. The steering rises progressively:
 
 $$
 \beta(t) = \beta_0\,\frac{t/4}{\sqrt{1 + (t/4)^2}}
 $$
 
-| Manœuvre | Ce qui se passe |
+| Manoeuvre | What happens |
 |---|---|
-| Virage normal | vitesse et braquage constants |
-| Freinage d'urgence en virage | à partir de 6 s, le conducteur demande 0,8 g de décélération |
-| Accélération en sortie de virage | à partir de 6 s, il accélère à fond ; la demande monte en 2 s |
-| Évitement | à partir de 6 s, le braquage double |
-| Guidonnage | à partir de 5 s, le braquage oscille à 0,5 Hz |
-| Vitesse constante | ligne droite, avec un coup de volant entre 5 et 13 s |
+| Steady cornering | constant speed and steering |
+| Emergency braking in a bend | from 6 s, the driver requests 0.8 g of deceleration |
+| Accelerating out of a bend | from 6 s, the driver goes to full throttle; the request rises over 2 s |
+| Swerving around an obstacle | from 6 s, the steering doubles |
+| Steering wobble | from 5 s, the steering oscillates at 0.5 Hz |
+| Constant-speed bend | straight line, with a steering input between 5 and 13 s |
 
-**Sous-virage ou survirage.** Le rapport compare les angles de dérive des deux essieux :
+**Understeer or oversteer.** The report compares the slip angles of the two axles:
 
 $$
 DA = |\delta_f| - |\delta_r|
 $$
 
-Si $DA > 0$, l'avant dérive plus et la voiture sous-vire. Si $DA < 0$, l'arrière dérive plus et elle survire. Le
-verdict utilise la moyenne de $DA$ sur la seconde moitié du virage.
+If $DA > 0$, the front slips more and the car understeers. If $DA < 0$, the rear slips more and it oversteers. The
+verdict uses the mean of $DA$ over the second half of the bend.
 
-**Glisse d'un essieu.** Un essieu glisse quand il utilise au moins 90 % de sa force latérale disponible pendant
-au moins 0,3 s.
+**An axle slides** when it uses at least 90 % of its available lateral force for at least 0.3 s.
 
-| Catégorie | Critère |
+| Category | Criterion |
 |---|---|
-| sous-virage, survirage | signe de $DA$, aucun essieu ne glisse |
-| l'avant glisse, l'arrière glisse | l'essieu sature pendant au moins 0,3 s |
-| tête-à-queue | $\lvert\delta\rvert > 80^\circ$ : la voiture est en travers |
-| renversement | une roue intérieure décolle pendant au moins 0,3 s |
+| understeer, oversteer | sign of $DA$, no axle slides |
+| front slides, rear slides | the axle saturates for at least 0.3 s |
+| spin | $\lvert\delta\rvert > 80^\circ$: the car is sideways |
+| rollover | an inner wheel stays lifted for at least 0.3 s |
 
-## 9. Véhicules
+## 9. Vehicles
 
-Les masses, les dimensions, les puissances et les SCx viennent des fiches techniques. Les rigidités de dérive,
-l'inertie et la hauteur du centre de gravité ne sont pas publiées par les constructeurs. Elles sont estimées
-d'après la taille des pneus et les ordres de grandeur de la littérature.
+Masses, dimensions, power and SCx come from the spec sheets. Cornering stiffnesses, inertia and the height of the
+centre of gravity are not published by manufacturers. They are estimated from tyre sizes and typical values from
+the literature.
 
-| Véhicule | m (kg) | L (m) | poids sur l'avant | h (m) | $C_f$ / $C_r$ (kN/rad) | P (kW) | transmission | $\xi_1$ | décolle à |
+| Vehicle | m (kg) | L (m) | weight on front | h (m) | $C_f$ / $C_r$ (kN/rad) | P (kW) | drivetrain | $\xi_1$ | inner wheel lifts at |
 |---|---|---|---|---|---|---|---|---|---|
-| Quad MF400H (rapport) | 414 | 1,28 | 55 % | 0,60 | 70 / 63 | 21 | propulsion | +3 973 | 0,72 g |
-| Mercedes Classe S | 2 000 | 3,04 | 52 % | 0,58 | 140 / 150 | 235 | propulsion | +35 500 | 1,20 g |
-| Renault Twingo I | 865 | 2,35 | 62 % | 0,56 | 63 / 46 | 40 | traction | +10 749 | 1,20 g |
-| VW Coccinelle 1303 | 950 | 2,42 | 42 % | 0,55 | 55 / 69 | 37 | propulsion, moteur arrière | −7 066 | 1,02 g |
-| Ford Mustang GT V8 | 1 820 | 2,72 | 53 % | 0,53 | 142 / 145 | 330 | propulsion | +27 499 | 1,46 g |
-| BMW M4 CS (F82) | 1 655 | 2,81 | 52 % | 0,48 | 144 / 152 | 338 | propulsion | +28 570 | 1,57 g |
-| Porsche 911 Carrera (992) | 1 580 | 2,45 | 39 % | 0,47 | 103 / 185 | 283 | propulsion, moteur arrière | +22 834 | 1,45 g |
-| Dacia Duster 4x4 | 1 400 | 2,67 | 58 % | 0,65 | 104 / 90 | 84 | 4x4 | +22 782 | 1,16 g |
-| Renault Master L2H2 chargé | 3 500 | 3,68 | 45 % | 0,95 | 185 / 260 | 120 | traction | +56 150 | 0,83 g |
+| Quad MF400H (report) | 414 | 1.28 | 55 % | 0.60 | 70 / 63 | 21 | rear-wheel drive | +3,973 | 0.72 g |
+| Mercedes S-Class | 2,000 | 3.04 | 52 % | 0.58 | 140 / 150 | 235 | rear-wheel drive | +35,500 | 1.20 g |
+| Renault Twingo I | 865 | 2.35 | 62 % | 0.56 | 63 / 46 | 40 | front-wheel drive | +10,749 | 1.20 g |
+| VW Beetle 1303 | 950 | 2.42 | 42 % | 0.55 | 55 / 69 | 37 | rear-wheel drive, rear engine | −7,066 | 1.02 g |
+| Ford Mustang GT V8 | 1,820 | 2.72 | 53 % | 0.53 | 142 / 145 | 330 | rear-wheel drive | +27,499 | 1.46 g |
+| BMW M4 CS (F82) | 1,655 | 2.81 | 52 % | 0.48 | 144 / 152 | 338 | rear-wheel drive | +28,570 | 1.57 g |
+| Porsche 911 Carrera (992) | 1,580 | 2.45 | 39 % | 0.47 | 103 / 185 | 283 | rear-wheel drive, rear engine | +22,834 | 1.45 g |
+| Dacia Duster 4x4 | 1,400 | 2.67 | 58 % | 0.65 | 104 / 90 | 84 | 4x4 | +22,782 | 1.16 g |
+| Renault Master L2H2 (loaded) | 3,500 | 3.68 | 45 % | 0.95 | 185 / 260 | 120 | front-wheel drive | +56,150 | 0.83 g |
 
-Seule la Coccinelle a $\xi_1 < 0$. En régime linéaire, elle devient instable au-delà de 207 km/h.
+Only the Beetle has $\xi_1 < 0$. In the linear range, it becomes unstable above 207 km/h.
 
-**La Mercedes du rapport.** Le rapport utilisait $C_f = 75\,000$ N/rad, $C_r = 65\,000$ N/rad,
-$I_z = 1\,750$ kg·m² et $L = 2{,}85$ m. Avec ces valeurs, $\xi_1 < 0$ : la Mercedes serait survireuse et instable
-au-delà de 154 km/h. Une berline de deux tonnes en pneus larges a plutôt $C \approx 140\,000$ N/rad à l'avant, un
-peu plus à l'arrière, et $I_z \approx 4\,000$ kg·m². Avec ces valeurs, elle est sous-vireuse, comme toutes les
-berlines de série. Les valeurs du rapport servent encore dans la partie 10, pour vérifier l'équation (21).
+**The report's Mercedes.** The report used $C_f = 75{,}000$ N/rad, $C_r = 65{,}000$ N/rad, $I_z = 1{,}750$ kg·m²
+and $L = 2.85$ m. With these values $\xi_1 < 0$: the Mercedes would oversteer and be unstable above 154 km/h. A
+two-tonne saloon on wide tyres is closer to $C \approx 140{,}000$ N/rad at the front, slightly more at the rear,
+and $I_z \approx 4{,}000$ kg·m². With these values it understeers, like every production saloon. The report's
+values are still used in section 10 to check equation (21).
 
-## 10. Vérification du modèle
+## 10. Model verification
 
-### Régime linéaire et vitesse critique
+### Linear range and critical speed
 
-![Validation du régime linéaire](docs/figures/03_validation_lineaire.png)
+![Linear range validation](docs/figures/03_validation_lineaire.png)
 
-**À gauche : gain en lacet en régime établi, pour 0,3° de braquage.** Les points sont les simulations, les traits
-la formule $u/(L + K u^2)$.
+**Left: steady-state yaw gain for 0.3° of steering.** The dots are simulations, the lines the formula
+$u/(L + K u^2)$.
 
-- L'écart est inférieur à 1 % jusqu'à 100 km/h.
-- Il atteint 4 % à 180 km/h. Ce n'est pas une erreur : à 0,2 g, la courbe de Fiala commence déjà à s'incliner,
-  ce que le pneu linéaire du rapport ignore.
-- Le gain de la Coccinelle, survireuse, monte beaucoup plus vite, comme prévu.
+- The gap is below 1 % up to 100 km/h.
+- It reaches 4 % at 180 km/h. This is not an error: at 0.2 g the Fiala curve is already starting to bend, which the
+  report's linear tyre ignores.
+- The gain of the Beetle, which oversteers, rises much faster, as expected.
 
-**À droite : valeurs propres de la Mercedes avec les valeurs du rapport.** Elles sont calculées sur le modèle
-complet, linéarisé numériquement autour de la ligne droite. La plus grande change de signe à 154 km/h.
-L'équation (21) donne 154,5 km/h.
+**Right: eigenvalues of the Mercedes with the report's values.** They are computed on the full model, linearised
+numerically around straight-line driving. The largest changes sign at 154 km/h. Equation (21) gives 154.5 km/h.
 
-### Renversement
+### Rollover
 
-![Transfert de charge en virage stabilisé](docs/figures/09_renversement.png)
+![Load transfer in steady cornering](docs/figures/09_renversement.png)
 
-En virage stabilisé, le transfert de charge simulé suit la formule de la partie 5 à 1 % près, pour tous les
-véhicules.
+In steady cornering, the simulated load transfer matches the formula of section 5 within 1 % for all vehicles.
 
-### Autres contrôles
+### Other checks
 
-| Contrôle | Résultat |
+| Check | Result |
 |---|---|
-| Freinage d'urgence, 0,8 g demandés | 0,78 g, avec un pas de calcul de 1 ms comme de 4 ms |
-| Accélération latérale maximale | $\mu g$ à quelques % près, sur les 4 routes |
-| 10 → 100 km/h, Twingo | 13,0 s simulées ; la fiche donne 14,6 s de 0 à 100 km/h |
-| Vitesse maximale, Twingo | 159 km/h simulés pour 150 km/h annoncés |
-| Carte des comportements comparée aux simulations une à une | même catégorie dans 479 cas sur 480 |
+| Emergency braking, 0.8 g requested | 0.78 g, with a 1 ms or a 4 ms time step alike |
+| Maximum lateral acceleration | $\mu g$ within a few % on all 4 roads |
+| 10 → 100 km/h, Twingo | 13.0 s simulated; the spec sheet gives 14.6 s for 0 to 100 km/h |
+| Top speed, Twingo | 159 km/h simulated for 150 km/h claimed |
+| Behaviour map compared with individual simulations | same category in 479 cases out of 480 |
 
-## 11. Résultats
+## 11. Results
 
-### Trajectoires en virage
+### Paths in a bend
 
-![Trajectoires de cinq véhicules](docs/figures/04_trajectoires.png)
+![Paths of five vehicles](docs/figures/04_trajectoires.png)
 
-Même virage, 3° de braquage, pour cinq véhicules.
+The same bend, 3° of steering, for five vehicles.
 
-- **Sur route sèche à 80 km/h.**
-  - La Twingo, la M4 CS et le Master sous-virent et élargissent leur trajectoire.
-  - La Coccinelle, avec son moteur en porte-à-faux arrière, survire puis part en tête-à-queue.
-  - Le quad, léger et haut, part aussi en tête-à-queue.
-- **Sur route mouillée à 70 km/h.** La Coccinelle glisse de l'arrière, mais sans partir en travers.
+- **On a dry road at 80 km/h.**
+  - The Twingo, the M4 CS and the Master understeer and widen their line.
+  - The Beetle, with its engine overhanging the rear axle, oversteers and then spins.
+  - The quad, light and tall, also spins.
+- **On a wet road at 70 km/h.** The Beetle slides at the rear, but does not turn sideways.
 
-### Vitesse de décrochage
+### Speed at which grip is lost
 
-![Vitesse à laquelle chaque véhicule décroche](docs/figures/05_vitesse_decrochage.png)
+![Speed at which each vehicle loses grip](docs/figures/05_vitesse_decrochage.png)
 
-Vitesse d'entrée à partir de laquelle un essieu glisse, pour un virage à 3° de braquage.
+Entry speed above which an axle slides, for a bend at 3° of steering.
 
-- La vitesse de décrochage baisse à peu près comme $\sqrt{\mu}$. La force latérale disponible est proportionnelle
-  à $\mu$, et la force centrifuge à $u^2$.
-- Presque tous les véhicules décrochent par l'avant : ils sont sous-vireurs.
-- La Coccinelle décroche par l'arrière.
-- Sur route sèche, le quad se renverse avant que ses pneus ne glissent.
+- The speed drops roughly as $\sqrt{\mu}$. The available lateral force is proportional to $\mu$, and the centrifugal
+  force to $u^2$.
+- Almost all vehicles let go at the front: they understeer.
+- The Beetle lets go at the rear.
+- On a dry road, the quad rolls over before its tyres slide.
 
-### Cartes des comportements
+### Behaviour maps
 
-![Cartes des comportements](docs/figures/06_cartes_comportement.png)
+![Behaviour maps](docs/figures/06_cartes_comportement.png)
 
-Chaque carte rassemble 570 simulations sur route sèche : 38 vitesses × 15 braquages.
+Each map gathers 570 simulations on a dry road: 38 speeds × 15 steering angles.
 
-- **Mercedes en virage.** Elle reste sous-vireuse partout. Au-delà de la limite, c'est l'avant qui glisse et la
-  voiture tire tout droit.
-- **Coccinelle en virage.** Elle survire dès les basses vitesses, puis part en tête-à-queue au-delà de 55 à
-  115 km/h selon le braquage.
-- **Mercedes, freinage d'urgence en virage.** Le freinage reporte la charge sur l'avant. L'arrière, allégé,
-  décroche : la même voiture part en tête-à-queue au-delà de 55 à 120 km/h selon le braquage. Une voiture
-  sous-vireuse en régime linéaire peut donc survirer. C'est ce que la théorie de la partie 3 ne peut pas prévoir.
+- **Mercedes, steady cornering.** It understeers everywhere. Beyond the limit, the front slides and the car runs
+  wide.
+- **Beetle, steady cornering.** It oversteers from low speeds, then spins above 55 to 115 km/h depending on the
+  steering.
+- **Mercedes, emergency braking in a bend.** Braking shifts load to the front. The unloaded rear lets go: the same
+  car spins above 55 to 120 km/h depending on the steering. A car that understeers in the linear range can
+  therefore oversteer. This is what the theory of section 3 cannot predict.
 
-### Freinage d'urgence en virage : rôle de l'ABS
+### Emergency braking in a bend: the role of ABS
 
-![Mercedes, freinage en virage avec et sans ABS](docs/figures/07_freinage_en_virage.png)
+![Mercedes braking in a bend with and without ABS](docs/figures/07_freinage_en_virage.png)
 
-Mercedes à 70 km/h sur route mouillée ($\mu = 0{,}7$), freinage de 0,8 g à partir de 6 s.
+Mercedes at 70 km/h on a wet road ($\mu = 0.7$), braking at 0.8 g from 6 s.
 
-- **Avec l'ABS**, les roues ne bloquent pas. La voiture ralentit en gardant sa direction.
-- **Sans ABS**, les roues bloquent. Les pneus arrière ne guident plus, et la dérive part jusqu'au tête-à-queue en
-  3 s.
+- **With ABS**, the wheels do not lock. The car slows down while keeping its direction.
+- **Without ABS**, the wheels lock. The rear tyres no longer steer, and the sideslip grows into a spin within 3 s.
 
-### BMW M4 CS sans aides : survirage de puissance
+### BMW M4 CS without aids: power oversteer
 
-![M4 CS en accélération en sortie de virage](docs/figures/08_m4cs_sans_aides.png)
+![M4 CS accelerating out of a bend](docs/figures/08_m4cs_sans_aides.png)
 
-Accélération à fond en sortie de virage, à 60 km/h et 4° de braquage, sur route sèche. Les 338 kW passent par les
-seules roues arrière.
+Full throttle out of a bend, at 60 km/h and 4° of steering, on a dry road. All 338 kW go through the rear wheels
+alone.
 
-- **Avec les aides**, l'antipatinage coupe la puissance. La voiture reste sous-vireuse.
-- **Sans les aides**, les roues arrière patinent vers 7,5 s. L'arrière décroche et la voiture part en
-  tête-à-queue en une seconde.
-- **Avec le conducteur expert**, il contre-braque jusqu'à −30° et lâche l'accélérateur. La dérive culmine à 36°
-  puis revient : la glissade est rattrapée.
+- **With the aids**, traction control cuts the power. The car keeps understeering.
+- **Without the aids**, the rear wheels spin at about 7.5 s. The rear lets go and the car spins within one second.
+- **With the expert driver**, the driver countersteers up to −30° and lifts off the throttle. The sideslip peaks at
+  36° and then comes back: the slide is caught.
 
-## 12. Limites
+## 12. Limits
 
-- **Paramètres estimés.** Les rigidités de dérive, l'inertie et la hauteur du centre de gravité sont estimées. Les
-  résultats sont des ordres de grandeur, pas des mesures.
-- **Même adhérence pour tous les pneus.** Sur route sèche, tous les pneus ont $\mu = 1$, alors que les pneus sport
-  accrochent davantage. Les grosses propulsions (M4 CS, Mustang, 911) sont donc 30 à 40 % plus lentes que leur
-  fiche au 0-100 km/h, car leur traction est limitée par l'adhérence.
-- **Modèle bicyclette.** Il n'y a ni roulis dynamique ni suspension : le transfert de charge est instantané. Il n'y
-  a pas de différentiel, et les deux roues d'un essieu ont le même angle de dérive.
-- **Aides simplifiées.** L'ESP se résume à une limitation de la traction. Il ne freine pas une roue pour redresser
-  la voiture.
-- **Conducteur expert limité.** Il contre-braque et dose les pédales, mais il ne suit pas une trajectoire.
+- **Estimated parameters.** Cornering stiffnesses, inertia and the height of the centre of gravity are estimated.
+  The results are orders of magnitude, not measurements.
+- **Same grip for all tyres.** On a dry road, all tyres have $\mu = 1$, whereas sports tyres grip more. The powerful
+  rear-wheel-drive cars (M4 CS, Mustang, 911) are therefore 30 to 40 % slower than their spec sheet from
+  0-100 km/h, because their traction is limited by grip.
+- **Bicycle model.** There is no dynamic roll and no suspension: load transfer is instantaneous. There is no
+  differential, and both wheels of an axle have the same slip angle.
+- **Simplified aids.** The ESP only limits the driving force. It does not brake a single wheel to straighten the
+  car.
+- **Limited expert driver.** The driver countersteers and modulates the pedals, but does not follow a path.
 
-## 13. Organisation du dépôt
+## 13. Repository layout
 
-| Dossier | Contenu |
+| Folder | Contents |
 |---|---|
-| [`python/`](python/) | Simulateur Python : modèle (`vehicule.py`), interface (`app_virage.py`), étude de tous les véhicules (`etude_virage.py`), figures de ce document (`figures_rapport.py`) |
-| [`docs/figures/`](docs/figures/) | Figures de ce document |
-| [`rapport/`](rapport/) | Compte rendu de dynamique du véhicule et présentation « Stratégie d'évitement » |
-| [`app-finale/`](app-finale/) | Application MATLAB finale (`Simu.mlapp`) |
-| [`versions-2A/`](versions-2A/) | Versions MATLAB successives écrites en 2A |
+| [`python/`](python/) | Python simulator: model (`vehicule.py`), interface (`app_virage.py`), study of all vehicles (`etude_virage.py`), figures of this document (`figures_rapport.py`) |
+| [`docs/figures/`](docs/figures/) | Figures of this document |
+| [`rapport/`](rapport/) | Vehicle dynamics report and the "obstacle avoidance strategy" presentation (in French) |
+| [`app-finale/`](app-finale/) | Final MATLAB application (`Simu.mlapp`) |
+| [`versions-2A/`](versions-2A/) | Successive MATLAB versions written in the second year |
 
-### Lancer le simulateur
+The Python code keeps French identifiers (function and variable names, command-line arguments), consistent with
+the report. The interface, comments and outputs are in English.
 
-Sous Windows :
+### Running the simulator
+
+On Windows:
 
 ```powershell
 cd python
 python -m venv .venv
 .\.venv\Scripts\pip install numpy matplotlib pillow customtkinter
 .\.venv\Scripts\python app_virage.py                 # interface
-.\.venv\Scripts\python etude_virage.py --braquage 3  # étude de tous les véhicules
-.\.venv\Scripts\python figures_rapport.py            # régénère les figures de ce document
+.\.venv\Scripts\python etude_virage.py --braquage 3  # study of all vehicles
+.\.venv\Scripts\python figures_rapport.py            # regenerates the figures of this document
 ```
 
-Les photos des véhicules viennent de Wikimedia Commons, sous licence CC BY ou CC BY-SA. Leurs auteurs sont cités
-dans [`python/README.md`](python/README.md#crédits-photos).
+The vehicle photos come from Wikimedia Commons, under CC BY or CC BY-SA licences. Their authors are credited in
+[`python/README.md`](python/README.md#photo-credits).

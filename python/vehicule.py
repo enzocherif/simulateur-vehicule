@@ -1,30 +1,30 @@
-"""Modèle bicyclette du véhicule : pneus non linéaires, cercle de friction, transferts de charge.
+"""Bicycle model of the vehicle: nonlinear tyres, friction circle, load transfer.
 
-Base : rapport CR_CHERIF_BERTA_DYNAMIQUE_VEHICULE, sections 2 à 4.
-    (1)  dθ/dt = u·tan(β)/L                                  (cinématique, u <= 5 km/h)
-    (11) δf = δ + Lf·θ'/u − β        (12) δr = δ − Lr·θ'/u   (petits angles)
-    (13) Ff = −Cf·δf                 Fr = −Cr·δr             (pneus linéaires)
+Based on the report CR_CHERIF_BERTA_DYNAMIQUE_VEHICULE, sections 2 to 4.
+    (1)  dθ/dt = u·tan(β)/L                                  (kinematic, u <= 5 km/h)
+    (11) δf = δ + Lf·θ'/u − β        (12) δr = δ − Lr·θ'/u   (small angles)
+    (13) Ff = −Cf·δf                 Fr = −Cr·δr             (linear tyres)
     (15) [θ'', δ']ᵀ = A·[θ', δ]ᵀ + B·β
-    (21) u_crit = sqrt(L²·Cf·Cr / (m·(Lf·Cf − Lr·Cr)))       si ξ1 = Lr·Cr − Lf·Cf < 0
+    (21) u_crit = sqrt(L²·Cf·Cr / (m·(Lf·Cf − Lr·Cr)))       if ξ1 = Lr·Cr − Lf·Cf < 0
 
-Ce que ce fichier ajoute au rapport, essieu par essieu :
-  * Pneus (modèle de la brosse, Fiala) : F = −C·α pour un petit angle, puis plafond à la force latérale
-    disponible. Linéarisé, le modèle redonne exactement (11) à (15).
-  * Adhérence μ de la route et sensibilité à la charge : un pneu plus chargé adhère un peu moins par newton
-    (−15 % de μ pour une charge doublée). La rigidité C croît comme Fz^0,7.
-  * Transfert de charge longitudinal (m·ax·h/L) : au freinage, l'avant se charge et l'arrière s'allège.
-  * Transfert de charge latéral (m·ay·h/voie), réparti entre les essieux selon la raideur au roulis. Il réduit
-    l'adhérence de l'essieu qui le reçoit ; si la roue intérieure décolle, le véhicule risque de se renverser.
-  * Cercle de friction : la force de freinage ou de traction Fx consomme de l'adhérence ; il reste
-    sqrt((μ·Fz)² − Fx²) pour tourner. Avec les aides (ABS, antipatinage), Fx est limité à 90 % de l'adhérence.
-    Sans aides, un freinage trop fort bloque les roues et une accélération trop forte fait patiner les roues
-    motrices : dans les deux cas, le pneu ne guide presque plus.
-  * Moteur : force de traction limitée par l'accélération maximale et par la puissance (F = P / V).
-  * Vitesse calculée (et non plus imposée) : un régulateur suit la vitesse demandée par le scénario, dans la
-    limite de l'accélération du véhicule et de l'adhérence. Freinage d'urgence : 0,8 g demandés.
-  * Équations sans hypothèse de petits angles, pour suivre la voiture jusqu'au tête-à-queue :
+What this file adds to the report, axle by axle:
+  * Tyres (brush model, Fiala): F = −C·α for a small angle, then capped at the available lateral force.
+    Linearised, the model gives back exactly (11) to (15).
+  * Road grip μ and load sensitivity: a more heavily loaded tyre grips slightly less per newton
+    (−15 % of μ for a doubled load). The stiffness C grows as Fz^0.7.
+  * Longitudinal load transfer (m·ax·h/L): under braking, the front is loaded and the rear unloaded.
+  * Lateral load transfer (m·ay·h/track), split between the axles according to roll stiffness. It reduces the
+    grip of the axle that takes it; if the inner wheel lifts, the vehicle may roll over.
+  * Friction circle: the braking or driving force Fx uses up grip; sqrt((μ·Fz)² − Fx²) is left for cornering.
+    With the driver aids (ABS, traction control), Fx is limited to 90 % of the grip.
+    Without aids, braking too hard locks the wheels and accelerating too hard spins the driven wheels:
+    in both cases the tyre hardly steers any more.
+  * Engine: driving force limited by the maximum acceleration and by the power (F = P / V).
+  * Computed (no longer imposed) speed: a controller follows the speed requested by the scenario, within the
+    vehicle's acceleration and the available grip. Emergency braking: 0.8 g requested.
+  * Equations without the small-angle assumption, to follow the car all the way to a spin:
         m·V'        = Fx·cos δ + Fy·sin δ
-        m·V·(δ'+θ') = −Fx·sin δ + Fy·cos δ        (Fx, Fy : somme des forces dans le repère de la voiture)
+        m·V·(δ'+θ') = −Fx·sin δ + Fy·cos δ        (Fx, Fy: sum of the forces in the car's frame)
         Iz·θ''      = Lf·(Fyf·cos β + Fxf·sin β) − Lr·Fyr
 """
 from __future__ import annotations
@@ -35,43 +35,43 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 G = 9.81
-ULIM = 5 / 3.6            # en dessous : modèle cinématique (roulement sans glissement)
-SEUIL_GLISSE = 0.90       # part de l'adhérence utilisée à partir de laquelle l'essieu est à la limite
-DUREE_GLISSE = 0.3        # durée minimale (s) d'une glisse ou d'un décollement pour qu'il compte
-SEUIL_TAQ = 80.0          # dérive (°) au-delà de laquelle la voiture est en travers : tête-à-queue
-SENSIBILITE = 0.15        # baisse relative de μ par unité de surcharge du pneu
-EXPOSANT_C = 0.7          # C ∝ Fz^0,7
-MARGE_ABS = 0.9           # l'ABS (et l'antipatinage) limite |Fx| à 90 % de l'adhérence
-MARGE_ABS_AR = 0.6        # au freinage, l'arrière est limité à 60 % pour garder du guidage (répartiteur)
-KV = 2.0                  # gain (1/s) du régulateur de vitesse du conducteur
-RENDEMENT = 0.85          # part de la puissance du moteur qui arrive aux roues
+ULIM = 5 / 3.6            # below: kinematic model (rolling without slip)
+SEUIL_GLISSE = 0.90       # share of the grip in use above which the axle is at the limit
+DUREE_GLISSE = 0.3        # minimum duration (s) of a slide or a wheel lift for it to count
+SEUIL_TAQ = 80.0          # sideslip (°) beyond which the car is sideways: spin
+SENSIBILITE = 0.15        # relative drop of μ per unit of tyre overload
+EXPOSANT_C = 0.7          # C ∝ Fz^0.7
+MARGE_ABS = 0.9           # ABS (and traction control) limit |Fx| to 90 % of the grip
+MARGE_ABS_AR = 0.6        # under braking, the rear is limited to 60 % to keep some steering (brake proportioning)
+KV = 2.0                  # gain (1/s) of the driver's speed controller
+RENDEMENT = 0.85          # share of the engine power that reaches the wheels
 DEMI_RHO = 0.6125         # ρ_air / 2 (kg/m³)
-DEC_CONDUCTEUR = 1.0 * G  # freinage maximal que le conducteur peut demander
-DEC_URGENCE = 0.8 * G     # freinage demandé par le scénario « freinage »
-BRAQ_MAX = math.radians(35)        # braquage maximal des roues
-VITESSE_MAINS = math.radians(40)   # vitesse de braquage maximale des roues (720°/s au volant)
-DERIVE_DOSAGE = math.radians(10)   # conducteur expert : au-delà de 10° de dérive il dose (rien à 20°)
+DEC_CONDUCTEUR = 1.0 * G  # maximum braking the driver can request
+DEC_URGENCE = 0.8 * G     # braking requested by the "freinage" (braking) scenario
+BRAQ_MAX = math.radians(35)        # maximum steering angle of the wheels
+VITESSE_MAINS = math.radians(40)   # maximum steering rate at the wheels (720°/s at the steering wheel)
+DERIVE_DOSAGE = math.radians(10)   # expert driver: eases off beyond 10° of sideslip (nothing left at 20°)
 
-# --------------------------------------------------------------------------- véhicules
+# --------------------------------------------------------------------------- vehicles
 
 @dataclass(frozen=True)
 class Vehicule:
     nom: str
-    m: float              # masse (kg)
-    Iz: float             # inertie de lacet (kg.m²)
-    Lf: float             # CdG -> essieu avant (m)
-    Lr: float             # CdG -> essieu arrière (m)
-    Cf: float             # rigidité de dérive de l'essieu avant à charge statique (N/rad)
-    Cr: float             # rigidité de dérive de l'essieu arrière à charge statique (N/rad)
-    h: float = 0.55       # hauteur du centre de gravité (m)
-    voie: float = 1.55    # écartement des roues (m)
-    roulis_av: float = 0.55   # part du transfert de charge latéral reprise par l'essieu avant
-    transmission: str = "arriere"   # "avant", "arriere" ou "4x4"
-    freinage_av: float = 0.65       # part du freinage sur l'essieu avant
-    acc_max: float = 3.0  # accélération maximale à bas régime, sans limite d'adhérence (m/s²)
-    puissance: float = math.inf   # puissance du moteur (kW)
-    SCx: float = 0.7      # surface frontale × coefficient de traînée (m²)
-    largeur: float = 1.8  # pour le dessin (m)
+    m: float              # mass (kg)
+    Iz: float             # yaw inertia (kg.m²)
+    Lf: float             # CoG -> front axle (m)
+    Lr: float             # CoG -> rear axle (m)
+    Cf: float             # cornering stiffness of the front axle at static load (N/rad)
+    Cr: float             # cornering stiffness of the rear axle at static load (N/rad)
+    h: float = 0.55       # height of the centre of gravity (m)
+    voie: float = 1.55    # track width (m)
+    roulis_av: float = 0.55   # share of the lateral load transfer taken by the front axle
+    transmission: str = "arriere"   # "avant" (front-wheel drive), "arriere" (rear-wheel drive) or "4x4"
+    freinage_av: float = 0.65       # share of the braking on the front axle
+    acc_max: float = 3.0  # maximum acceleration at low revs, ignoring grip (m/s²)
+    puissance: float = math.inf   # engine power (kW)
+    SCx: float = 0.7      # frontal area × drag coefficient (m²)
+    largeur: float = 1.8  # for the drawing (m)
     image: str | None = None
     description: str = field(default="", compare=False)
 
@@ -81,12 +81,12 @@ class Vehicule:
 
     @property
     def xi1(self) -> float:
-        """ξ1 = Lr·Cr − Lf·Cf (rapport §4.2). > 0 : toujours stable ; < 0 : vitesse critique."""
+        """ξ1 = Lr·Cr − Lf·Cf (report §4.2). > 0: always stable; < 0: critical speed."""
         return self.Lr * self.Cr - self.Lf * self.Cf
 
     @property
     def Fz(self) -> tuple[float, float]:
-        """Charge statique (N) sur l'essieu avant et sur l'essieu arrière."""
+        """Static load (N) on the front axle and on the rear axle."""
         return self.m * G * self.Lr / self.L, self.m * G * self.Lf / self.L
 
     @property
@@ -95,16 +95,16 @@ class Vehicule:
 
     @property
     def ay_renversement(self) -> float:
-        """Accélération latérale (m/s²) à laquelle une roue intérieure décolle en premier.
+        """Lateral acceleration (m/s²) at which an inner wheel lifts first.
 
-        Pour la voiture entière, g·voie / (2·h). Mais chaque essieu reçoit sa part du transfert (roulis_av) pour
-        sa part du poids : c'est l'essieu dont la part du transfert dépasse le plus sa part du poids qui décolle."""
+        For the whole car, g·track / (2·h). But each axle takes its share of the transfer (roulis_av) for its share
+        of the weight: the axle whose share of the transfer most exceeds its share of the weight lifts first."""
         rf = self.repartition_av
         k = min(rf / self.roulis_av, (1 - rf) / (1 - self.roulis_av))
         return k * G * self.voie / (2 * self.h)
 
     def u_crit(self) -> float:
-        """Vitesse critique (m/s) de l'équation (21) en régime linéaire, inf si toujours stable."""
+        """Critical speed (m/s) from equation (21) in the linear range, inf if always stable."""
         den = self.m * (self.Lf * self.Cf - self.Lr * self.Cr)
         return math.inf if den <= 0 else math.sqrt(self.L**2 * self.Cf * self.Cr / den)
 
@@ -112,93 +112,93 @@ class Vehicule:
         return replace(self, **kw)
 
 
-# Les deux véhicules du projet : valeurs de Simulateur.m (h, voie… ajoutés, ordres de grandeur)
+# The two vehicles of the project: values from Simulateur.m (h, track… added, orders of magnitude)
 QUAD = Vehicule("Quad MF400H", m=414, Iz=176, Lf=0.58, Lr=0.70, Cf=69740, Cr=63460, h=0.60, voie=0.95,
                 roulis_av=0.5, transmission="arriere", freinage_av=0.6, acc_max=4.0, puissance=21, SCx=0.9, largeur=1.2,
-                image="quadmf400H.png", description="Véhicule du projet. Voie étroite, centre de gravité haut.")
-# Mercedes : valeurs réalistes (empattement 3,04 m, Cf et Cr ≈ 15 × la charge d'essieu, Iz ≈ 0,22·m·L²).
-# Le rapport utilisait Iz=1750, Lf=1.40, Lr=1.45, Cf=75000, Cr=65000, h=0.55 (survireuse, ξ1 < 0).
-MERCEDES = Vehicule("Mercedes Classe S", m=2000, Iz=4000, Lf=1.45, Lr=1.59, Cf=140000, Cr=150000, h=0.58,
+                image="quadmf400H.png", description="Project vehicle. Narrow track, high centre of gravity.")
+# Mercedes: realistic values (wheelbase 3.04 m, Cf and Cr ≈ 15 × the axle load, Iz ≈ 0.22·m·L²).
+# The report used Iz=1750, Lf=1.40, Lr=1.45, Cf=75000, Cr=65000, h=0.55 (oversteering, ξ1 < 0).
+MERCEDES = Vehicule("Mercedes S-Class", m=2000, Iz=4000, Lf=1.45, Lr=1.59, Cf=140000, Cr=150000, h=0.58,
                     voie=1.60, roulis_av=0.6, transmission="arriere", freinage_av=0.65, acc_max=4.5, puissance=235, SCx=0.74,
                     largeur=1.9, image="mercedesclasseS.jpg",
-                    description="Véhicule du projet. Grande berline lourde.")
-# Modèles réels. Fiches techniques : masse (à vide + conducteur), empattement, voie, répartition des masses,
-# transmission, puissance. Estimés (non publiés) : Cf et Cr (≈ 12 à 17 × la charge de l'essieu selon les pneus,
-# l'arrière un peu plus rigide pour un léger sous-virage), Iz (≈ 0,24 à 0,28 × m·L²), h.
+                    description="Project vehicle. Large, heavy saloon.")
+# Real models. From the spec sheets: mass (kerb + driver), wheelbase, track, weight distribution, drivetrain,
+# power. Estimated (not published): Cf and Cr (≈ 12 to 17 × the axle load depending on the tyres, the rear a bit
+# stiffer for mild understeer), Iz (≈ 0.24 to 0.28 × m·L²), h.
 def _modele(nom, m, L, avant, **kw) -> Vehicule:
-    """avant = part du poids sur l'essieu avant ; Lf et Lr en découlent."""
+    """avant = share of the weight on the front axle; Lf and Lr follow from it."""
     return Vehicule(nom, m=m, Lf=L * (1 - avant), Lr=L * avant, **kw)
 
 
 TWINGO = _modele("Renault Twingo I", 865, 2.347, 0.62, Iz=1150, Cf=63000, Cr=46000, h=0.56, voie=1.34,
                  roulis_av=0.62, transmission="avant", freinage_av=0.70, acc_max=3.0, puissance=40, SCx=0.63, largeur=1.63,
-                 image="twingo.jpg", description="Citadine de 1993 : légère, haute, pneus étroits (145 mm).")
-# Survireuse : moteur en porte-à-faux arrière, mêmes pneus étroits devant et derrière (l'arrière, plus chargé,
-# manque de rigidité : ξ1 < 0), et essieu arrière à bras oscillants qui reprend l'essentiel du transfert latéral.
-COCCINELLE = _modele("Volkswagen Coccinelle 1303", 950, 2.420, 0.42, Iz=1400, Cf=55000, Cr=69000, h=0.55,
+                 image="twingo.jpg", description="1993 city car: light, tall, narrow tyres (145 mm).")
+# Oversteers: engine overhanging the rear axle, the same narrow tyres front and rear (the more heavily loaded rear
+# lacks stiffness: ξ1 < 0), and a swing-axle rear that takes most of the lateral load transfer.
+COCCINELLE = _modele("Volkswagen Beetle 1303", 950, 2.420, 0.42, Iz=1400, Cf=55000, Cr=69000, h=0.55,
                      voie=1.36, roulis_av=0.30, transmission="arriere", freinage_av=0.60, acc_max=2.5,
                      puissance=37, SCx=0.86, largeur=1.59, image="coccinelle.jpg",
-                     description="Moteur arrière, pneus identiques devant et derrière : survireuse.")
+                     description="Rear engine, same tyres front and rear: oversteers.")
 MUSTANG = _modele("Ford Mustang GT V8", 1820, 2.720, 0.53, Iz=3200, Cf=142000, Cr=145000, h=0.53, voie=1.61,
                   roulis_av=0.55, transmission="arriere", freinage_av=0.64, acc_max=9.0, puissance=330, SCx=0.77,
                   largeur=1.92, image="mustang.jpg",
-                  description="Muscle car propulsion, V8 de 450 ch, lourde à l'avant.")
+                  description="Rear-wheel-drive muscle car, 450 hp V8, nose-heavy.")
 M4CS = _modele("BMW M4 CS (F82)", 1655, 2.812, 0.52, Iz=3100, Cf=143500, Cr=152000, h=0.48, voie=1.59,
                roulis_av=0.55, transmission="arriere", freinage_av=0.64, acc_max=9.5, puissance=338, SCx=0.69,
                largeur=1.87, image="m4cs.jpg",
-               description="Sportive propulsion de 460 ch, pneus Cup 2. Coupez les aides pour la faire glisser.")
+               description="460 hp rear-wheel-drive sports car, Cup 2 tyres. Turn the aids off to make it slide.")
 P911 = _modele("Porsche 911 Carrera (992)", 1580, 2.450, 0.39, Iz=2500, Cf=103000, Cr=185000, h=0.47,
                voie=1.57, roulis_av=0.45, transmission="arriere", freinage_av=0.55, acc_max=9.0, puissance=283, SCx=0.58,
                largeur=1.85, image="porsche911.jpg",
-               description="Moteur arrière moderne : pneus arrière larges, réglée pour rester sous-vireuse.")
+               description="Modern rear engine: wide rear tyres, set up to stay understeering.")
 DUSTER = _modele("Dacia Duster 4x4", 1400, 2.674, 0.58, Iz=2500, Cf=104000, Cr=90000, h=0.65, voie=1.56,
                  roulis_av=0.60, transmission="4x4", freinage_av=0.68, acc_max=3.5, puissance=84, SCx=0.96, largeur=1.80,
-                 image="duster.jpg", description="SUV compact quatre roues motrices, garde au sol haute.")
-MASTER = _modele("Renault Master L2H2 chargé", 3500, 3.682, 0.45, Iz=12000, Cf=185000, Cr=260000, h=0.95,
+                 image="duster.jpg", description="Compact four-wheel-drive SUV, high ground clearance.")
+MASTER = _modele("Renault Master L2H2 (loaded)", 3500, 3.682, 0.45, Iz=12000, Cf=185000, Cr=260000, h=0.95,
                  voie=1.75, roulis_av=0.50, transmission="avant", freinage_av=0.60, acc_max=2.0, puissance=120, SCx=1.55,
                  largeur=2.07, image="master.jpg",
-                 description="Fourgon traction chargé au maximum (3,5 t), charge sur l'arrière.")
+                 description="Front-wheel-drive van at full load (3.5 t), load over the rear.")
 VEHICULES = {"quad": QUAD, "mercedes": MERCEDES, "twingo": TWINGO, "coccinelle": COCCINELLE, "mustang": MUSTANG,
              "m4cs": M4CS, "911": P911, "duster": DUSTER, "master": MASTER}
 
-ROUTES = {"sec": 1.0, "mouille": 0.7, "neige": 0.3, "verglas": 0.1}   # coefficient d'adhérence μ
+ROUTES = {"sec": 1.0, "mouille": 0.7, "neige": 0.3, "verglas": 0.1}   # grip coefficient μ (dry, wet, snow, ice)
 
 SCENARIOS = ("virage", "freinage", "acceleration", "evitement", "guidonnage", "vitesse_constante")
 
 
 def force_pneu(alpha, C, Fmax):
-    """Force latérale (N) du modèle de la brosse (Fiala) pour un angle de dérive alpha (rad).
+    """Lateral force (N) of the brush model (Fiala) for a slip angle alpha (rad).
 
-    Pente −C à l'origine (comme F = −C·α), puis plafond −Fmax·signe(α) dès |tan α| >= 3·Fmax/C.
+    Slope −C at the origin (like F = −C·α), then capped at −Fmax·sign(α) once |tan α| >= 3·Fmax/C.
     """
     lim = 3 * Fmax / C
     x = np.clip(np.tan(alpha), -lim, lim)
     return -C * x + C**2 / (3 * Fmax) * np.abs(x) * x - C**3 / (27 * Fmax**2) * x**3
 
-# --------------------------------------------------------------------------- consignes
+# --------------------------------------------------------------------------- driver inputs
 
 def _rampe(t: np.ndarray, tc: float) -> np.ndarray:
-    """Montée progressive x/sqrt(1+x²), x = t/tc (§5.1.4)."""
+    """Progressive ramp x/sqrt(1+x²), x = t/tc (§5.1.4)."""
     x = t / tc
     return x / np.sqrt(1 + x**2)
 
 
 def consignes(scenario: str, vitesse_kmh: float, braquage_deg: float, t: np.ndarray, dt: float = 0.0,
               tc_beta: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
-    """Vitesse demandée (m/s) et braquage β(t) (rad). La voiture arrive à la vitesse d'entrée demandée."""
+    """Requested speed (m/s) and steering β(t) (rad). The car arrives at the requested entry speed."""
     u0 = vitesse_kmh / 3.6
     b0 = math.radians(braquage_deg)
     u = np.full(len(t), u0)
     beta = b0 * _rampe(t, tc_beta)
     if scenario == "virage":
         pass
-    elif scenario == "freinage":                     # freinage d'urgence en virage à partir de 6 s
+    elif scenario == "freinage":                     # emergency braking in the bend from 6 s
         u = np.maximum(u0 - DEC_URGENCE * np.maximum(t - 6, 0), 0)
-    elif scenario == "acceleration":                 # accélère en sortie de virage à partir de 6 s :
-        tau = np.maximum(t - 6, 0)                   # demande qui monte en 2 s jusqu'au plancher (1 g)
+    elif scenario == "acceleration":                 # accelerates out of the bend from 6 s:
+        tau = np.maximum(t - 6, 0)                   # request rising to full throttle (1 g) in 2 s
         u = u0 + G * np.where(tau < 2, tau**3 / 12, 2 / 3 + (tau - 2))
     elif scenario == "evitement":
-        beta[t >= 6] *= 2                            # braquage doublé à partir de 6 s
+        beta[t >= 6] *= 2                            # steering doubled from 6 s
     elif scenario == "guidonnage":
         beta = beta + np.where(t >= 5, 0.1 * np.sin(2 * math.pi * 0.5 * t), 0.0)
     elif scenario == "vitesse_constante":
@@ -206,19 +206,19 @@ def consignes(scenario: str, vitesse_kmh: float, braquage_deg: float, t: np.ndar
         m = (t >= 5) & (t <= 13)
         beta[m] = b0 * _rampe(t[m] - 5, 2.0)
     else:
-        raise ValueError(f"scénario inconnu : {scenario} (choix : {SCENARIOS})")
+        raise ValueError(f"unknown scenario: {scenario} (choices: {SCENARIOS})")
     return u, beta
 
-# --------------------------------------------------------------------------- équations
+# --------------------------------------------------------------------------- equations
 
 class _Tableaux:
-    """Opérations sur des tableaux numpy (plusieurs simulations à la fois)."""
+    """Operations on numpy arrays (several simulations at once)."""
     cos, sin, tan, atan2, sqrt, abs = np.cos, np.sin, np.tan, np.arctan2, np.sqrt, np.abs
     where, maximum, minimum = np.where, np.maximum, np.minimum
 
 
 class _Scalaires:
-    """Mêmes opérations sur des nombres : une simulation seule va bien plus vite."""
+    """Same operations on plain numbers: a single simulation runs much faster."""
     cos, sin, tan, atan2, sqrt, abs = math.cos, math.sin, math.tan, math.atan2, math.sqrt, abs
     maximum, minimum = max, min
 
@@ -228,48 +228,47 @@ class _Scalaires:
 
 
 def _pas(M, P: dict, mu: float, abs_actif: bool, x: dict, uc, duc, b) -> dict:
-    """Calcule les forces pour l'état x et renvoie les grandeurs utiles et les dérivées.
+    """Computes the forces for state x and returns the useful quantities and the derivatives.
 
-    M : _Tableaux ou _Scalaires ; P : constantes du véhicule ; x : V, r, d (dérive), ax, ay (pas précédent).
+    M: _Tableaux or _Scalaires; P: vehicle constants; x: V, r, d (sideslip), ax, ay (previous step).
     """
     V, r, d = x["V"], x["r"], x["d"]
     m, h, L, Lf, Lr = P["m"], P["h"], P["L"], P["Lf"], P["Lr"]
     Fz0f, Fz0r = P["Fz0f"], P["Fz0r"]
 
-    # charges : statique + transfert longitudinal (ax) ; transfert latéral (ay) réparti selon le roulis
+    # loads: static + longitudinal transfer (ax); lateral transfer (ay) split according to roll stiffness
     dFx = m * x["ax"] * h / L
     Fzf = M.maximum(Fz0f - dFx, 0.05 * Fz0f)
     Fzr = M.maximum(Fz0r + dFx, 0.05 * Fz0r)
     roulis = M.abs(m * x["ay"] * h)
     dyf = M.minimum(roulis * P["roulis_av"] / P["voie"], Fzf / 2)
     dyr = M.minimum(roulis * (1 - P["roulis_av"]) / P["voie"], Fzr / 2)
-    decolle = M.maximum(dyf / (Fzf / 2), dyr / (Fzr / 2))          # 1 : la roue intérieure décolle
+    decolle = M.maximum(dyf / (Fzf / 2), dyr / (Fzr / 2))          # 1: the inner wheel lifts
 
-    # adhérence de l'essieu (deux roues, sensibilité à la charge) et rigidité de dérive
+    # axle grip (two wheels, load sensitivity) and cornering stiffness
     e = SENSIBILITE
     capf = M.maximum(mu * (Fzf * (1 + e) - e * (Fzf * Fzf / 2 + 2 * dyf * dyf) / (Fz0f / 2)), 0.02 * mu * Fzf)
     capr = M.maximum(mu * (Fzr * (1 + e) - e * (Fzr * Fzr / 2 + 2 * dyr * dyr) / (Fz0r / 2)), 0.02 * mu * Fzr)
     Cf = P["Cf"] * (Fzf / Fz0f) ** EXPOSANT_C
     Cr = P["Cr"] * (Fzr / Fz0r) ** EXPOSANT_C
 
-    # conducteur : force longitudinale demandée, répartie entre les essieux
-    # conducteur : accélération voulue ; il compense la résistance de l'air. Le moteur limite la traction :
-    # couple à bas régime (acc_max), puis puissance (F = rendement × P / V).
+    # driver: wanted acceleration, making up for air drag. The engine limits the driving force:
+    # torque at low revs (acc_max), then power (F = efficiency × P / V).
     Faero = DEMI_RHO * P["SCx"] * V * V
     axd = M.maximum(KV * (uc - V) + duc, -DEC_CONDUCTEUR)
     Fx = M.minimum(m * axd + Faero, M.minimum(m * P["acc_max"], RENDEMENT * P["puissance"] / M.maximum(V, 1.0)))
-    if P["contre"]:   # le conducteur expert relâche l'accélérateur ou le frein quand la voiture glisse trop
+    if P["contre"]:   # the expert driver eases off the throttle or brake when the car slides too much
         Fx = Fx * M.minimum(M.maximum(2.0 - M.abs(d) / DERIVE_DOSAGE, 0.0), 1.0)
-    axd = (Fx - Faero) / m       # accélération obtenue si les pneus suivent (modèle cinématique)
+    axd = (Fx - Faero) / m       # acceleration obtained if the tyres keep up (kinematic model)
     Fxf_d = M.where(Fx >= 0, Fx * P["traction_av"], Fx * P["freinage_av"])
     Fxr_d = Fx - Fxf_d
-    # cercle de friction. Aides : ABS et antipatinage gardent |Fx| sous la limite. Sans aides : roues bloquées
-    # au freinage, roues motrices qui patinent à l'accélération ; le pneu glisse et ne guide presque plus.
+    # friction circle. Aids: ABS and traction control keep |Fx| below the limit. Without aids: wheels lock under
+    # braking, driven wheels spin under acceleration; the tyre slides and hardly steers any more.
     bloque_f = (Fxf_d < -capf) & (not abs_actif)
     bloque_r = (Fxr_d < -capr) & (not abs_actif)
     patine_f = (Fxf_d > capf) & (not abs_actif)
     patine_r = (Fxr_d > capr) & (not abs_actif)
-    if abs_actif:   # antipatinage + ESP : coupe la puissance pour garder l'adhérence dont le virage a besoin
+    if abs_actif:   # traction control + ESP: cut the power to keep the grip the bend needs
         fyf, fyr = m * M.abs(x["ay"]) * Lr / L, m * M.abs(x["ay"]) * Lf / L
         tracf = M.sqrt(M.maximum((MARGE_ABS * capf) ** 2 - fyf * fyf, (0.15 * capf) ** 2))
         tracr = M.sqrt(M.maximum((MARGE_ABS * capr) ** 2 - fyr * fyr, (0.15 * capr) ** 2))
@@ -284,13 +283,13 @@ def _pas(M, P: dict, mu: float, abs_actif: bool, x: dict, uc, duc, b) -> dict:
     Fyr_max = M.where(bloque_r | patine_r, M.where(patine_r, 0.3, 0.05) * capr,
                       M.sqrt(M.maximum(capr * capr - Fxr * Fxr, (0.05 * capr) ** 2)))
 
-    # angles de dérive (sans petits angles), ramenés dans ]−90°, 90°]
+    # slip angles (no small-angle assumption), brought back into ]−90°, 90°]
     Vd = M.maximum(V, ULIM)
     vx, vy = Vd * M.cos(d), Vd * M.sin(d)
     if P["contre"]:
-        # conducteur qui contre-braque : il garde les roues avant dans la direction où va l'avant de la voiture,
-        # à l'angle de dérive près où le pneu donne 90 % de sa force. Quand l'arrière part, l'avant va vers
-        # l'extérieur et les roues le suivent. Ses mains ont une vitesse limitée.
+        # countersteering driver: keeps the front wheels pointing where the front of the car is going, give or take
+        # the slip angle at which the tyre gives 90 % of its force. When the rear steps out, the front heads
+        # outwards and the wheels follow it. The driver's hands have a limited speed.
         phi = M.atan2(vy + Lf * r, vx)
         lim = M.atan2(1.6 * Fyf_max, Cf)
         bd = M.minimum(M.maximum(M.minimum(M.maximum(b, phi - lim), phi + lim), -BRAQ_MAX), BRAQ_MAX)
@@ -301,7 +300,7 @@ def _pas(M, P: dict, mu: float, abs_actif: bool, x: dict, uc, duc, b) -> dict:
     ar = M.atan2(vy - Lr * r, vx)
     ar = M.where(ar > math.pi / 2, ar - math.pi, M.where(ar < -math.pi / 2, ar + math.pi, ar))
 
-    # forces latérales (Fiala, plafond = adhérence restante)
+    # lateral forces (Fiala, cap = remaining grip)
     xf = M.minimum(M.maximum(M.tan(af), -3 * Fyf_max / Cf), 3 * Fyf_max / Cf)
     Fyf = -Cf * xf + Cf * Cf / (3 * Fyf_max) * M.abs(xf) * xf - Cf ** 3 / (27 * Fyf_max * Fyf_max) * xf ** 3
     xr = M.minimum(M.maximum(M.tan(ar), -3 * Fyr_max / Cr), 3 * Fyr_max / Cr)
@@ -345,11 +344,11 @@ ANALYSE = ("V", "d", "af", "ar", "util_f", "util_r", "sat_f", "sat_r", "decolle"
 
 def _integrer(veh: Vehicule, mu, uc: np.ndarray, beta: np.ndarray, dt: float, abs_actif: bool = True,
               garder=SORTIES, contre: bool = False) -> dict[str, np.ndarray]:
-    """Euler explicite. uc et beta de forme (n,) : une simulation (calcul scalaire) ;
-    de forme (n, N) : N simulations à la fois (calcul vectoriel). Angles en rad."""
+    """Explicit Euler. uc and beta of shape (n,): one simulation (scalar computation);
+    of shape (n, N): N simulations at once (vectorised). Angles in rad."""
     vect = uc.ndim == 2
     M = _Tableaux if vect else _Scalaires
-    if vect:                                  # simple précision : deux fois plus rapide pour les cartes
+    if vect:                                  # single precision: twice as fast for the maps
         uc, beta = uc.astype(np.float32), beta.astype(np.float32)
     P = _constantes(veh)
     P.update(contre=contre, dt=dt)
@@ -389,7 +388,7 @@ def _integrer(veh: Vehicule, mu, uc: np.ndarray, beta: np.ndarray, dt: float, ab
 def simuler(veh: Vehicule, route: str = "sec", scenario: str = "virage", vitesse_kmh: float = 60,
             braquage_deg: float = 5, dt: float = 1e-3, tf: float = 10.0, abs_actif: bool = True,
             contre_braquage: bool = False) -> dict:
-    """Une simulation complète. Angles en degrés, vitesse en km/h, forces en N."""
+    """One complete simulation. Angles in degrees, speed in km/h, forces in N."""
     t = np.arange(0, tf + dt / 2, dt)
     uc, beta = consignes(scenario, vitesse_kmh, braquage_deg, t)
     o = _integrer(veh, ROUTES[route], uc, beta, dt, abs_actif, contre=contre_braquage)
@@ -405,17 +404,17 @@ def simuler(veh: Vehicule, route: str = "sec", scenario: str = "virage", vitesse
     res["Gx"], res["Gy"] = o["Bx"] + veh.Lr * c, o["By"] + veh.Lr * s
     res["Ax"], res["Ay"] = o["Bx"] + veh.L * c, o["By"] + veh.L * s
     tq = np.flatnonzero(np.abs(res["delta"]) > 90)
-    if tq.size:                              # tête-à-queue : au-delà, le modèle n'a plus de sens
+    if tq.size:                              # spin: beyond this point the model no longer makes sense
         for k, v in res.items():
             if k not in ("t", "u_consigne_kmh", "beta_deg", "beta_consigne_deg"):
                 v[tq[0]:] = np.nan
     res["mu"] = ROUTES[route]
     return res
 
-# --------------------------------------------------------------------------- analyse
+# --------------------------------------------------------------------------- analysis
 
 def _phase_virage(u_kmh: np.ndarray, beta_deg: np.ndarray) -> np.ndarray:
-    """Indices où la voiture roule (u > 5 km/h) et braque (|β| >= 20 % du max)."""
+    """Indices where the car is moving (u > 5 km/h) and steering (|β| >= 20 % of the max)."""
     b = np.abs(beta_deg)
     bmax = np.nanmax(b) if b.size else 0.0
     if not bmax > 0:
@@ -424,7 +423,7 @@ def _phase_virage(u_kmh: np.ndarray, beta_deg: np.ndarray) -> np.ndarray:
 
 
 def _debut(ok: np.ndarray, k: int) -> float:
-    """Indice du début du premier épisode d'au moins k pas consécutifs où ok est vrai, inf sinon."""
+    """Index of the start of the first run of at least k consecutive steps where ok is true, inf otherwise."""
     if ok.size < k:
         return math.inf
     i = np.flatnonzero(np.convolve(ok.astype(float), np.ones(k), "valid") >= k - 0.5)
@@ -432,14 +431,14 @@ def _debut(ok: np.ndarray, k: int) -> float:
 
 
 def analyser(res: dict) -> dict:
-    """Diagnostic d'une simulation (angles en degrés).
+    """Diagnosis of a simulation (angles in degrees).
 
-    verdict   : SOUS-VIRAGE / SURVIRAGE (signe du DA moyen pendant la 2e moitié du virage),
-                INSTABLE (|δ| > 80°, voiture en travers : tête-à-queue) ou NEUTRE
-    glisse    : "avant", "arriere" ou None : premier essieu dont la force latérale atteint 90 % de ce
-                que le pneu peut encore donner (après freinage ou traction, cercle de friction)
-    categorie : sous, sous_limite (l'avant glisse), sur, sur_limite (l'arrière glisse),
-                renversement (roues intérieures décollées), tete_a_queue, neutre
+    verdict   : SOUS-VIRAGE (understeer) / SURVIRAGE (oversteer) (sign of the mean DA over the 2nd half of the bend),
+                INSTABLE (|δ| > 80°, car sideways: spin) or NEUTRE (neutral)
+    glisse    : "avant" (front), "arriere" (rear) or None: first axle whose lateral force reaches 90 % of what
+                the tyre can still give (after braking or traction, friction circle)
+    categorie : sous (understeer), sous_limite (front slides), sur (oversteer), sur_limite (rear slides),
+                renversement (rollover: inner wheels lifted), tete_a_queue (spin), neutre (neutral)
     """
     actif = _phase_virage(res["u_kmh"], res.get("beta_consigne_deg", res["beta_deg"]))
     t = res["t"]
@@ -452,7 +451,7 @@ def analyser(res: dict) -> dict:
               "bloque": bool(np.nanmax(res["bloque"]) > 0) if "bloque" in res else False,
               "patine": bool(np.nanmax(res["patine"]) > 0) if "patine" in res else False}
 
-    if np.any(np.isnan(delta)) or np.nanmax(np.abs(delta)) > SEUIL_TAQ:   # NaN : calcul arrêté à 90°
+    if np.any(np.isnan(delta)) or np.nanmax(np.abs(delta)) > SEUIL_TAQ:   # NaN: computation stopped at 90°
         v = "INSTABLE"
     else:
         da = float(np.mean(np.asarray(res["DA"], float)[actif[actif.size // 2:]])) if actif.size else math.nan
@@ -463,7 +462,7 @@ def analyser(res: dict) -> dict:
     tf_, tr_ = _debut(sf >= SEUIL_GLISSE, k), _debut(sr >= SEUIL_GLISSE, k)
     if tf_ == tr_ == math.inf:
         glisse = None
-    elif abs(tr_ - tf_) < k:                 # les deux essieux décrochent ensemble : le DA tranche
+    elif abs(tr_ - tf_) < k:                 # both axles let go together: DA decides
         glisse = "arriere" if v == "SURVIRAGE" else "avant"
     else:
         glisse = "arriere" if tr_ < tf_ else "avant"
@@ -479,7 +478,7 @@ def analyser(res: dict) -> dict:
         cat = "sous_limite"
     else:
         cat = {"SOUS-VIRAGE": "sous", "SURVIRAGE": "sur", "NEUTRE": "neutre"}[v]
-    # tête-à-queue : l'arrière a-t-il décroché juste avant (survirage) ? On regarde la dernière seconde.
+    # spin: did the rear let go just before (oversteer)? Look at the last second.
     fin_survirage = False
     if cat == "tete_a_queue":
         ok = np.flatnonzero(np.isfinite(delta) & (np.abs(np.nan_to_num(delta)) <= SEUIL_TAQ))
@@ -491,23 +490,23 @@ def analyser(res: dict) -> dict:
 
 
 def verdict(res: dict) -> str:
-    """SOUS-VIRAGE, SURVIRAGE, INSTABLE (tête-à-queue) ou NEUTRE."""
+    """SOUS-VIRAGE (understeer), SURVIRAGE (oversteer), INSTABLE (spin) or NEUTRE (neutral)."""
     return analyser(res)["verdict"]
 
 
 def da_virage(res: dict) -> float:
-    """DA moyen (°) sur la seconde moitié de la phase « en virage »."""
+    """Mean DA (°) over the second half of the cornering phase."""
     actif = _phase_virage(res["u_kmh"], res["beta_deg"])
     return float(np.mean(res["DA"][actif[actif.size // 2:]])) if actif.size else float("nan")
 
-# --------------------------------------------------------------------------- cartes et seuils
+# --------------------------------------------------------------------------- maps and thresholds
 
 CATEGORIES = ("sous", "sous_limite", "sur", "sur_limite", "renversement", "tete_a_queue", "neutre")
-PART = ("sous_limite", "sur_limite", "renversement", "tete_a_queue")   # la voiture « part »
+PART = ("sous_limite", "sur_limite", "renversement", "tete_a_queue")   # the car "lets go"
 
 
 def pas_conseille(veh: Vehicule, vmin_kmh: float, dt_max: float = 1e-2) -> float:
-    """Pas de temps tel que dt·|λ| <= 0,5 pour la dynamique la plus rapide (à la vitesse la plus basse)."""
+    """Time step such that dt·|λ| <= 0.5 for the fastest dynamics (at the lowest speed)."""
     u = max(vmin_kmh / 3.6, 2 * ULIM)
     lam = max((veh.Cf * veh.Lf**2 + veh.Cr * veh.Lr**2) / (u * veh.Iz), (veh.Cf + veh.Cr) / (veh.m * u))
     return min(dt_max, 0.5 / lam)
@@ -515,21 +514,21 @@ def pas_conseille(veh: Vehicule, vmin_kmh: float, dt_max: float = 1e-2) -> float
 
 def carte(veh: Vehicule, routes, scenario: str, vitesses, braquages, dt: float | None = None,
           tf: float = 10.0, abs_actif: bool = True, contre_braquage: bool = False) -> dict[str, np.ndarray]:
-    """Catégorie de comportement pour chaque (route, braquage, vitesse), toutes simulées d'un coup.
+    """Behaviour category for each (road, steering, speed), all simulated in one batch.
 
-    Retourne {route: tableau (len(braquages), len(vitesses)) de catégories}.
+    Returns {road: array (len(braquages), len(vitesses)) of categories}.
     """
     dt = dt or pas_conseille(veh, float(np.min(vitesses)))
     vitesses = np.asarray(vitesses, float)
     braquages = np.asarray(braquages, float)
     t = np.arange(0, tf + dt / 2, dt)
     nb, nv = len(braquages), len(vitesses)
-    paires = [(b, v) for b in braquages for v in vitesses]          # colonnes : b0v0 b0v1 … b1v0 …
+    paires = [(b, v) for b in braquages for v in vitesses]          # columns: b0v0 b0v1 … b1v0 …
     uc = np.stack([consignes(scenario, v, 0.0, t)[0] for b, v in paires], axis=1)
     beta = np.repeat(np.stack([consignes(scenario, 1.0, b, t)[1] for b in braquages], axis=1), nv, axis=1)
     routes = list(routes)
     nr, nc = len(routes), nb * nv
-    # toutes les routes dans un seul lot : μ différent selon la colonne
+    # all roads in a single batch: μ differs by column
     mu = np.repeat(np.array([ROUTES[r] for r in routes], np.float32), nc)
     o = _integrer(veh, mu, np.tile(uc, (1, nr)), np.tile(beta, (1, nr)), dt, abs_actif, garder=ANALYSE,
                   contre=contre_braquage)
@@ -554,8 +553,8 @@ def carte(veh: Vehicule, routes, scenario: str, vitesses, braquages, dt: float |
 
 def seuils(veh: Vehicule, route: str, scenario: str, braquage_deg: float, vmax: float = 200,
            pas: float = 2.0, **kw) -> dict:
-    """Première vitesse d'entrée (km/h) à laquelle la voiture part (un essieu décroche, renversement ou
-    tête-à-queue) pour un braquage donné. NaN si cela n'arrive pas jusqu'à vmax."""
+    """First entry speed (km/h) at which the car lets go (an axle slides, rollover or spin) for a given
+    steering angle. NaN if that does not happen up to vmax."""
     v = np.arange(max(pas, 10.0), vmax + pas / 2, pas)
     cats = carte(veh, [route], scenario, v, [abs(braquage_deg) or 0.5], **kw)[route][0]
     part = np.isin(cats, PART)

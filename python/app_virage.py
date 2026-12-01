@@ -1,11 +1,11 @@
-"""Simulateur de virage — interface (reprise moderne de Simu.mlapp, App Designer).
+"""Cornering simulator — user interface (modern rewrite of Simu.mlapp, App Designer).
 
     python app_virage.py
 
-Colonne de gauche : véhicule (7 profils + éditeur), vitesse d'entrée et braquage (roues et volant liés,
-rapport 18), manœuvre, route, ABS. En haut : voyants, jauges d'adhérence, boutons. Au centre : la simulation
-(5 graphiques animés) ou la carte des comportements. « Lancer » (ou Entrée) simule puis anime la voiture.
-Couleurs : bleu = sous-virage, rouge = survirage, ambre = tête-à-queue, magenta = renversement.
+Left column: vehicle (9 models + editor), entry speed and steering (wheels and steering wheel linked,
+ratio 18), manoeuvre, road, driver aids. Top: warning lights, grip gauges, buttons. Centre: the simulation
+(5 animated plots) or the behaviour map. "Run" (or Enter) simulates and then animates the car.
+Colours: blue = understeer, red = oversteer, amber = spin, magenta = rollover.
 """
 from __future__ import annotations
 
@@ -34,62 +34,62 @@ from vehicule import (CATEGORIES, PART, ROUTES, VEHICULES, Vehicule, analyser, c
 ICI = Path(__file__).parent
 IMAGES = ICI / "images"
 SORTIE = ICI / "resultats"
-RAPPORT_VOLANT = 18                      # 360° de volant pour 20° de roue
-ECHELLE_VOITURE = 2.0                    # la voiture animée est dessinée deux fois plus grande
+RAPPORT_VOLANT = 18                      # 360° at the steering wheel for 20° at the wheels
+ECHELLE_VOITURE = 2.0                    # the animated car is drawn twice as large
 
-# ------------------------------------------------------------------ palette « piste d'essai »
-ASPHALTE = "#1F2226"     # fond de la fenêtre
-PANNEAU = "#2A2E33"      # cartes et panneaux
-GRAVIER = "#3A3F46"      # bordures, grilles, éléments éteints
-MARQUAGE = "#ECE9E1"     # texte principal (peinture de marquage)
-POUSSIERE = "#9AA0A6"    # texte secondaire
-SOUS = "#4C8DF6"         # sous-virage
-SUR = "#F2545B"          # survirage
-QUEUE = "#F5A524"        # tête-à-queue
-RENV = "#D35FB7"         # renversement
-AVANT = "#5EC4B6"        # essieu avant (courbes)
-ARRIERE = "#C792EA"      # essieu arrière (courbes)
-SABLE = "#E6C07B"        # braquage
+# ------------------------------------------------------------------ "test track" palette
+ASPHALTE = "#1F2226"     # window background
+PANNEAU = "#2A2E33"      # cards and panels
+GRAVIER = "#3A3F46"      # borders, grids, inactive elements
+MARQUAGE = "#ECE9E1"     # main text (road-marking paint)
+POUSSIERE = "#9AA0A6"    # secondary text
+SOUS = "#4C8DF6"         # understeer
+SUR = "#F2545B"          # oversteer
+QUEUE = "#F5A524"        # spin
+RENV = "#D35FB7"         # rollover
+AVANT = "#5EC4B6"        # front axle (curves)
+ARRIERE = "#C792EA"      # rear axle (curves)
+SABLE = "#E6C07B"        # steering
 LANCER = "#2E9E5B"
 SURVOL = "#4A5058"
 
 F = "Bahnschrift"
 F_GRAS = "Bahnschrift SemiBold"
 
-MANOEUVRES = {"Virage normal": "virage", "Freinage d'urgence en virage": "freinage",
-              "Accélération en sortie de virage": "acceleration",
-              "Évitement d'obstacle à gauche": "evitement", "Guidonnage": "guidonnage",
-              "Virage à vitesse constante": "vitesse_constante"}
-ROUTES_NOMS = {"Sec": "sec", "Mouillé": "mouille", "Neige": "neige", "Verglas": "verglas"}
-LAMPES = {"SOUS": ("Sous-virage", SOUS), "SUR": ("Survirage", SUR), "TAQ": ("Tête-à-queue", QUEUE),
-          "REN": ("Renversement", RENV)}
+MANOEUVRES = {"Steady cornering": "virage", "Emergency braking in a bend": "freinage",
+              "Accelerating out of a bend": "acceleration",
+              "Swerving left around an obstacle": "evitement", "Steering wobble": "guidonnage",
+              "Constant-speed bend": "vitesse_constante"}
+ROUTES_NOMS = {"Dry": "sec", "Wet": "mouille", "Snow": "neige", "Ice": "verglas"}
+LAMPES = {"SOUS": ("Understeer", SOUS), "SUR": ("Oversteer", SUR), "TAQ": ("Spin", QUEUE),
+          "REN": ("Rollover", RENV)}
 LAMPE_CAT = {"sous": "SOUS", "sous_limite": "SOUS", "sur": "SUR", "sur_limite": "SUR", "tete_a_queue": "TAQ",
              "renversement": "REN", "neutre": None}
-PHRASE = {"sous": "Sous-virage : la trajectoire s'élargit un peu.",
-          "sous_limite": "L'avant glisse : la voiture tire tout droit.",
-          "sur": "Survirage : la trajectoire se referme.",
-          "sur_limite": "L'arrière glisse : la voiture survire fort.",
-          "tete_a_queue": "Tête-à-queue : la voiture se met en travers (dérive de plus de 80°).",
-          "renversement": "Les roues intérieures décollent : risque de renversement.",
-          "neutre": "Aucun virage : braquage nul ou voiture à l'arrêt."}
-NOM_CAT = {"sous": "sous-virage", "sous_limite": "l'avant glisse", "sur": "survirage",
-           "sur_limite": "l'arrière glisse", "renversement": "renversement", "tete_a_queue": "tête-à-queue",
-           "neutre": "pas de virage"}
+PHRASE = {"sous": "Understeer: the line widens slightly.",
+          "sous_limite": "The front slides: the car runs wide.",
+          "sur": "Oversteer: the line tightens.",
+          "sur_limite": "The rear slides: the car oversteers hard.",
+          "tete_a_queue": "Spin: the car turns sideways (sideslip over 80°).",
+          "renversement": "The inner wheels lift: risk of rollover.",
+          "neutre": "No cornering: zero steering or the car is stopped."}
+NOM_CAT = {"sous": "understeer", "sous_limite": "front slides", "sur": "oversteer",
+           "sur_limite": "rear slides", "renversement": "rollover", "tete_a_queue": "spin",
+           "neutre": "no cornering"}
 COUL_CAT = {"sous": "#3A5C93", "sous_limite": SOUS, "sur": "#8E4046", "sur_limite": SUR, "renversement": RENV,
             "tete_a_queue": QUEUE, "neutre": GRAVIER}
-# Photos Wikimedia Commons, licences Creative Commons : l'auteur doit être cité
+# Wikimedia Commons photos, Creative Commons licences: the author must be credited
 CREDITS = {"twingo.jpg": ("Rutger van der Maar", "CC BY"), "coccinelle.jpg": ("Dietmar Rabich", "CC BY-SA"),
            "mustang.jpg": ("Carfanatic2019", "CC BY-SA"), "m4cs.jpg": ("MrWalkr", "CC BY-SA"),
            "porsche911.jpg": ("Alexander Migl", "CC BY-SA"), "duster.jpg": ("RicardoKnows", "CC BY-SA"),
            "master.jpg": ("Vauxford", "CC BY-SA")}
-TRANSMISSIONS = {"Traction": "avant", "Propulsion": "arriere", "4x4": "4x4"}
+TRANSMISSIONS = {"FWD": "avant", "RWD": "arriere", "4x4": "4x4"}
 V_CARTE = np.arange(10, 201, 5.0)          # km/h
-B_CARTE = np.arange(1, 16, 1.0)            # degrés de braquage des roues
+B_CARTE = np.arange(1, 16, 1.0)            # wheel steering angle in degrees
 COUL_ROUTE = {"sec": MARQUAGE, "mouille": AVANT, "neige": ARRIERE, "verglas": SABLE}
-ONGLET_CARTE = "Carte des comportements"
-TITRES = {"position": "Trajectoire vue de dessus", "vitesse": "Vitesse et braquage",
-          "adherence": "Adhérence utilisée", "forces": "Pneus : force latérale",
-          "difference": "Écart de dérive |αf| − |αr|"}
+ONGLET_CARTE = "Behaviour map"
+TITRES = {"position": "Path seen from above", "vitesse": "Speed and steering",
+          "adherence": "Grip in use", "forces": "Tyres: lateral force",
+          "difference": "Slip gap |αf| − |αr|"}
 
 matplotlib.rcParams.update({
     "font.family": [F, "Segoe UI"], "font.size": 8, "axes.unicode_minus": False,
@@ -119,7 +119,7 @@ def photo_arrondie(fichier: Path, w: int, h: int, r: int = 10) -> Image.Image:
 
 
 def schema_vehicule(veh: Vehicule, w: int = 300, h: int = 150) -> Image.Image:
-    """Vue de dessus schématique : roues motrices claires, centre de gravité en ambre, avant à droite."""
+    """Schematic top view: driven wheels light, centre of gravity in amber, front to the right."""
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((0, 0, w - 1, h - 1), 16, fill=PANNEAU)
@@ -150,7 +150,7 @@ def _melange(c1: str, c2: str, t: float) -> str:
 
 
 def _points_voiture(x, y, th, beta, veh: Vehicule, k: float = ECHELLE_VOITURE) -> list[np.ndarray]:
-    """Caisse et quatre roues d'une voiture vue de dessus (coordonnées monde), agrandie k fois."""
+    """Body and four wheels of a car seen from above (world coordinates), enlarged k times."""
     c, s = math.cos(th), math.sin(th)
 
     def rot(px, py, ang=0.0, cx=0.0, cy=0.0):
@@ -173,7 +173,7 @@ def _points_voiture(x, y, th, beta, veh: Vehicule, k: float = ECHELLE_VOITURE) -
 class Simulateur(ctk.CTk):
     def __init__(self) -> None:
         super().__init__(fg_color=ASPHALTE)
-        self.title("Simulateur de virage")
+        self.title("Cornering simulator")
         self.geometry("1500x860")
         self.minsize(1180, 640)
         try:
@@ -194,7 +194,7 @@ class Simulateur(ctk.CTk):
         self.cote = ctk.CTkScrollableFrame(self, width=330, fg_color=ASPHALTE, corner_radius=0,
                                            scrollbar_button_color=GRAVIER)
         self.cote.pack(side="left", fill="y", padx=(14, 4), pady=10)
-        ctk.CTkLabel(self.cote, text="Simulateur de virage", font=(F_GRAS, 22), text_color=MARQUAGE,
+        ctk.CTkLabel(self.cote, text="Cornering simulator", font=(F_GRAS, 22), text_color=MARQUAGE,
                      anchor="w").pack(fill="x")
         self._panneau_vehicule(self.cote)
         self._consignes(self.cote)
@@ -208,16 +208,16 @@ class Simulateur(ctk.CTk):
         self._boutons(barre)
         self._voyants(barre)
         self._jauges(barre)
-        self.message = ctk.CTkLabel(droite, text="Choisissez un véhicule et une route, puis appuyez sur Lancer.",
+        self.message = ctk.CTkLabel(droite, text="Choose a vehicle and a road, then press Run.",
                                     font=(F, 12.5), text_color=POUSSIERE, anchor="w", justify="left",
                                     wraplength=1100)
         self.message.pack(fill="x", padx=4, pady=(8, 0))
-        # retour à la ligne selon la largeur de la colonne (et non du texte, pour éviter une boucle)
+        # wrap according to the column width (not the text width, to avoid a loop)
         self.bind("<Configure>", lambda _e: self._ajuster_message(), add="+")
         self._graphiques(droite)
         self.choisir_vehicule(self.veh.nom)
 
-    # ------------------------------------------------------------------ widgets génériques
+    # ------------------------------------------------------------------ generic widgets
     def _titre(self, parent, texte):
         ctk.CTkLabel(parent, text=texte, font=(F, 12), text_color=POUSSIERE, anchor="w").pack(fill="x", pady=(10, 2))
 
@@ -251,14 +251,14 @@ class Simulateur(ctk.CTk):
                                       unselected_hover_color=GRAVIER, text_color=MARQUAGE, corner_radius=8,
                                       command=cmd)
 
-    # ------------------------------------------------------------------ colonne de gauche
+    # ------------------------------------------------------------------ left column
     def _panneau_vehicule(self, p) -> None:
-        self._titre(p, "Véhicule")
+        self._titre(p, "Vehicle")
         ligne = ctk.CTkFrame(p, fg_color="transparent")
         ligne.pack(fill="x")
         self.menu_veh = self._menu(ligne, list(self.vehicules), self.choisir_vehicule)
         self.menu_veh.pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(ligne, text="Modifier", width=78, height=32, font=(F, 12), fg_color=PANNEAU,
+        ctk.CTkButton(ligne, text="Edit", width=78, height=32, font=(F, 12), fg_color=PANNEAU,
                       hover_color=GRAVIER, border_width=1, border_color=GRAVIER, text_color=MARQUAGE,
                       corner_radius=8, command=self.ouvrir_editeur).pack(side="left", padx=(6, 0))
         fiche = ctk.CTkFrame(p, fg_color=PANNEAU, corner_radius=12)
@@ -277,23 +277,23 @@ class Simulateur(ctk.CTk):
         img = photo_arrondie(IMAGES / v.image, 600, 260, 28) if photo else schema_vehicule(v, 600, 260)
         self._photo = ctk.CTkImage(light_image=img, dark_image=img, size=(300, 130))
         self.l_image.configure(image=self._photo)
-        trans = {"avant": "traction avant", "arriere": "propulsion", "4x4": "quatre roues motrices"}[v.transmission]
-        tendance = ("sous-vireuse en régime linéaire (ξ1 > 0)" if v.xi1 > 0 else
-                    f"survireuse en régime linéaire (ξ1 < 0), instable au-delà de {v.u_crit() * 3.6:.0f} km/h")
-        texte = "Photo : {} (Wikimedia, {})\n".format(*CREDITS[v.image]) if photo and v.image in CREDITS else ""
+        trans = {"avant": "front-wheel drive", "arriere": "rear-wheel drive", "4x4": "four-wheel drive"}[v.transmission]
+        tendance = ("understeers in the linear range (ξ1 > 0)" if v.xi1 > 0 else
+                    f"oversteers in the linear range (ξ1 < 0), unstable above {v.u_crit() * 3.6:.0f} km/h")
+        texte = "Photo: {} (Wikimedia, {})\n".format(*CREDITS[v.image]) if photo and v.image in CREDITS else ""
         texte += (f"{v.description}\n" if v.description else "")
-        masse = f"{v.m:,.0f}".replace(",", " ")
-        texte += f"{masse} kg, {v.repartition_av:.0%} du poids à l'avant, {trans}.\n"
-        texte += f"Tendance : {tendance}.\nLa roue intérieure décolle à {v.ay_renversement / 9.81:.2f} g."
-        self.l_fiche.configure(text=texte.replace("%", " %"))
+        masse = f"{v.m:,.0f}"
+        texte += f"{masse} kg, {v.repartition_av:.0%} of the weight on the front, {trans}.\n"
+        texte += f"Tendency: {tendance}.\nThe inner wheel lifts at {v.ay_renversement / 9.81:.2f} g."
+        self.l_fiche.configure(text=texte)
         self._maj_carte()
 
     def _consignes(self, p) -> None:
-        self._titre(p, "Consignes")
-        self.vitesse, self._maj_vit = self._curseur(p, "Vitesse d'entrée", 10, 200, 1, 50, "km/h")
-        self.roues, self._maj_roues = self._curseur(p, "Braquage des roues", -20, 20, 0.5, 3, "°",
+        self._titre(p, "Driver inputs")
+        self.vitesse, self._maj_vit = self._curseur(p, "Entry speed", 10, 200, 1, 50, "km/h")
+        self.roues, self._maj_roues = self._curseur(p, "Wheel steering angle", -20, 20, 0.5, 3, "°",
                                                     self._roues_vers_volant)
-        self.volant, self._maj_volant = self._curseur(p, "Angle du volant", -360, 360, 1, 54, "°",
+        self.volant, self._maj_volant = self._curseur(p, "Steering wheel angle", -360, 360, 1, 54, "°",
                                                       self._volant_vers_roues)
 
     def _roues_vers_volant(self) -> None:
@@ -309,26 +309,26 @@ class Simulateur(ctk.CTk):
             self._lien = False
 
     def _situation(self, p) -> None:
-        self._titre(p, "Manœuvre")
+        self._titre(p, "Manoeuvre")
         self.manoeuvre = self._menu(p, list(MANOEUVRES), lambda _v: self._maj_carte())
         self.manoeuvre.pack(fill="x")
-        self._titre(p, "Route")
+        self._titre(p, "Road")
         self.route = self._segments(p, list(ROUTES_NOMS), lambda _v: self._maj_carte())
-        self.route.set("Sec")
+        self.route.set("Dry")
         self.route.pack(fill="x")
         self.abs = ctk.BooleanVar(value=True)
-        ctk.CTkSwitch(p, text="Aides à la conduite (ABS, antipatinage, ESP)", variable=self.abs,
+        ctk.CTkSwitch(p, text="Driver aids (ABS, traction control, ESP)", variable=self.abs,
                       font=(F, 11.5), text_color=POUSSIERE, progress_color=AVANT, button_color=MARQUAGE,
                       button_hover_color="#FFFFFF", fg_color=GRAVIER, command=self._maj_carte).pack(
             anchor="w", pady=(12, 0))
         self.expert = ctk.BooleanVar(value=False)
-        ctk.CTkSwitch(p, text="Conducteur expert (contre-braque, dose les pédales)", variable=self.expert,
+        ctk.CTkSwitch(p, text="Expert driver (countersteers, modulates the pedals)", variable=self.expert,
                       font=(F, 11.5), text_color=POUSSIERE, progress_color=AVANT, button_color=MARQUAGE,
                       button_hover_color="#FFFFFF", fg_color=GRAVIER, command=self._maj_carte).pack(
             anchor="w", pady=(8, 0))
 
     def _avance(self, p) -> None:
-        self.b_avance = ctk.CTkButton(p, text="Réglages du calcul  ▸", font=(F, 11.5), fg_color="transparent",
+        self.b_avance = ctk.CTkButton(p, text="Solver settings  ▸", font=(F, 11.5), fg_color="transparent",
                                       hover_color=PANNEAU, text_color=POUSSIERE, anchor="w", height=26,
                                       command=self._basculer_avance)
         self.b_avance.pack(fill="x", pady=(12, 0))
@@ -336,7 +336,7 @@ class Simulateur(ctk.CTk):
         self.dt = ctk.StringVar(value="0.001")
         self.tf = ctk.StringVar(value="10")
         self.entrees = {}
-        for col, (texte, var) in enumerate([("Pas de temps (s)", self.dt), ("Durée (s)", self.tf)]):
+        for col, (texte, var) in enumerate([("Time step (s)", self.dt), ("Duration (s)", self.tf)]):
             ctk.CTkLabel(self.f_avance, text=texte, font=(F, 11), text_color=POUSSIERE, anchor="w").grid(
                 row=0, column=col, sticky="w", padx=(0, 8) if col == 0 else 0)
             e = ctk.CTkEntry(self.f_avance, textvariable=var, font=(F, 13), fg_color=PANNEAU, border_color=GRAVIER,
@@ -348,25 +348,25 @@ class Simulateur(ctk.CTk):
     def _basculer_avance(self) -> None:
         if self.f_avance.winfo_ismapped():
             self.f_avance.pack_forget()
-            self.b_avance.configure(text="Réglages du calcul  ▸")
+            self.b_avance.configure(text="Solver settings  ▸")
         else:
             self.f_avance.pack(fill="x", after=self.b_avance)
-            self.b_avance.configure(text="Réglages du calcul  ▾")
+            self.b_avance.configure(text="Solver settings  ▾")
 
-    # ------------------------------------------------------------------ barre du haut
+    # ------------------------------------------------------------------ top bar
     def _boutons(self, p) -> None:
         b = ctk.CTkFrame(p, fg_color="transparent")
         b.pack(side="right", padx=10, pady=8)
         disq = Image.open(IMAGES / "pngegg.png").convert("RGBA")
         self._ico = ctk.CTkImage(light_image=disq, dark_image=disq, size=(18, 18))
         style = dict(font=(F_GRAS, 13), height=40, corner_radius=10)
-        ctk.CTkButton(b, text="Effacer", fg_color=PANNEAU, hover_color=GRAVIER, text_color=MARQUAGE,
+        ctk.CTkButton(b, text="Clear", fg_color=PANNEAU, hover_color=GRAVIER, text_color=MARQUAGE,
                       border_width=1, border_color=GRAVIER, width=84, command=self.effacer, **style).pack(side="left")
         self.b_save = ctk.CTkButton(b, text="", image=self._ico, fg_color=PANNEAU, hover_color=GRAVIER,
                                     border_width=1, border_color=GRAVIER, width=46, command=self.menu_enregistrer,
                                     **style)
         self.b_save.pack(side="left", padx=8)
-        ctk.CTkButton(b, text="Lancer", fg_color=LANCER, hover_color="#38B56B", text_color="#FFFFFF",
+        ctk.CTkButton(b, text="Run", fg_color=LANCER, hover_color="#38B56B", text_color="#FFFFFF",
                       width=120, command=self.lancer, **style).pack(side="left")
         self.bind("<Return>", lambda _e: self.lancer())
 
@@ -405,8 +405,8 @@ class Simulateur(ctk.CTk):
         c.delete("all")
         W = c.winfo_width()
         x0, x1 = 64 * k, W - 46 * k
-        c.create_text(0, 4 * k, text="Adhérence utilisée", anchor="nw", fill=POUSSIERE, font=(F, 9))
-        for i, (nom, u, coul) in enumerate((("Avant", uf, AVANT), ("Arrière", ur, ARRIERE))):
+        c.create_text(0, 4 * k, text="Grip in use", anchor="nw", fill=POUSSIERE, font=(F, 9))
+        for i, (nom, u, coul) in enumerate((("Front", uf, AVANT), ("Rear", ur, ARRIERE))):
             y = (27 + i * 15) * k
             c.create_text(0, y, text=nom, anchor="w", fill=MARQUAGE, font=(F, 10))
             c.create_rectangle(x0, y - 4 * k, x1, y + 4 * k, fill=ASPHALTE, outline="")
@@ -415,10 +415,10 @@ class Simulateur(ctk.CTk):
                 limite = u >= 0.9
                 c.create_rectangle(x0, y - 4 * k, x0 + min(u, 1) * (x1 - x0), y + 4 * k,
                                    fill=SUR if limite else coul, outline="")
-                c.create_text(W, y, text=f"{u:.0%}".replace("%", " %"), anchor="e",
+                c.create_text(W, y, text=f"{u:.0%}", anchor="e",
                               fill=SUR if limite else MARQUAGE, font=(F_GRAS, 10))
 
-    # ------------------------------------------------------------------ zone des graphiques
+    # ------------------------------------------------------------------ plot area
     def _graphiques(self, cadre) -> None:
         ligne = ctk.CTkFrame(cadre, fg_color="transparent")
         ligne.pack(fill="x", pady=(8, 0))
@@ -460,7 +460,7 @@ class Simulateur(ctk.CTk):
         self.canvas_carte = FigureCanvasTkAgg(self.fig_carte, master=zone)
         self.canvas_carte.get_tk_widget().configure(bg=ASPHALTE, highlightthickness=0)
         if self.k > 1.05 and abs(getattr(self.canvas, "device_pixel_ratio", 1) - 1) < 0.05:
-            self.fig.set_dpi(100 * self.k)        # écran zoomé (125 %, 150 %…) : graphes à la bonne taille
+            self.fig.set_dpi(100 * self.k)        # scaled display (125 %, 150 %…): plots at the right size
             self.fig_carte.set_dpi(100 * self.k)
         self.effacer()
 
@@ -478,14 +478,14 @@ class Simulateur(ctk.CTk):
         b.yaxis.tick_right()
         b.yaxis.set_label_position("right")
         b.tick_params(axis="y", colors=SABLE, labelright=True, length=3)
-        b.set_ylabel("braquage (°)", color=SABLE)
+        b.set_ylabel("steering (°)", color=SABLE)
         a = self.axes
         a["position"].set(xlabel="x (m)", ylabel="y (m)")
-        a["vitesse"].set(xlabel="Temps (s)")
-        a["vitesse"].set_ylabel("vitesse (km/h)", color=MARQUAGE)
+        a["vitesse"].set(xlabel="Time (s)")
+        a["vitesse"].set_ylabel("speed (km/h)", color=MARQUAGE)
         a["adherence"].set(ylabel="%")
-        a["forces"].set(xlabel="Angle de dérive (°)", ylabel="N")
-        a["difference"].set(xlabel="Temps (s)", ylabel="°")
+        a["forces"].set(xlabel="Slip angle (°)", ylabel="N")
+        a["difference"].set(xlabel="Time (s)", ylabel="°")
 
     # ------------------------------------------------------------------ simulation
     def _lire(self, var, nom) -> float | None:
@@ -498,7 +498,7 @@ class Simulateur(ctk.CTk):
             e.configure(border_color=SUR)
             if not self.f_avance.winfo_ismapped():
                 self._basculer_avance()
-            self._afficher_message(f"Entrez une valeur positive pour {nom}.", SUR)
+            self._afficher_message(f"Enter a positive value for the {nom}.", SUR)
             return None
         e.configure(border_color=GRAVIER)
         return v
@@ -514,19 +514,19 @@ class Simulateur(ctk.CTk):
         self.message.configure(text=texte, text_color=couleur)
 
     def lancer(self) -> None:
-        dt = self._lire(self.dt, "le pas de temps")
-        tf = self._lire(self.tf, "la durée de simulation") if dt else None
+        dt = self._lire(self.dt, "time step")
+        tf = self._lire(self.tf, "simulation duration") if dt else None
         if dt is None or tf is None:
             return
         if tf / dt > 1_000_000:
-            self._afficher_message(f"{tf / dt:,.0f} pas de calcul, c'est trop : augmentez le pas de temps "
-                                   "ou réduisez la durée.".replace(",", " "), SUR)
+            self._afficher_message(f"{tf / dt:,.0f} time steps is too many: increase the time step "
+                                   "or shorten the duration.", SUR)
             return
         self.arreter_animation()
         veh, route = self.veh, ROUTES_NOMS[self.route.get()]
         scen, beta, abs_actif = MANOEUVRES[self.manoeuvre.get()], self.roues.get(), self.abs.get()
         expert = self.expert.get()
-        self._afficher_message("Simulation en cours…")
+        self._afficher_message("Simulating…")
         self.configure(cursor="watch"); self.update_idletasks()
         try:
             r = simuler(veh, route, scen, self.vitesse.get(), beta, dt=dt, tf=tf, abs_actif=abs_actif,
@@ -539,17 +539,17 @@ class Simulateur(ctk.CTk):
         self._texte_verdict = PHRASE[d["categorie"]]
         if d.get("fin_survirage"):
             self.voyants_final.add("SUR")
-            self._texte_verdict = ("L'arrière décroche (survirage) et la voiture part en tête-à-queue."
-                                   + (" Juste avant, c'était l'avant qui glissait." if d["glisse"] == "avant" else ""))
+            self._texte_verdict = ("The rear lets go (oversteer) and the car spins."
+                                   + (" Just before, it was the front that was sliding." if d["glisse"] == "avant" else ""))
         if d["bloque"]:
-            self._texte_verdict += " Roues bloquées au freinage : sans ABS, la voiture ne se dirige plus."
+            self._texte_verdict += " Wheels locked under braking: without ABS, the car can no longer be steered."
         if d.get("patine"):
-            self._texte_verdict += " Les roues motrices patinent : sans antipatinage, elles ne tiennent plus la route."
+            self._texte_verdict += " The driven wheels spin: without traction control, they lose their grip on the road."
         self._afficher_message(self._texte_verdict, MARQUAGE)
         self._tracer(r, veh)
         self._maj_carte()
         self.animer(depuis=0.0)
-        if abs(beta) > 0:                         # vitesse de décrochage, calculée en arrière-plan
+        if abs(beta) > 0:                         # speed at which grip is lost, computed in the background
             res = {}
             fil = threading.Thread(target=lambda: res.update(s=seuils(veh, route, scen, beta, tf=tf,
                                                                        abs_actif=abs_actif,
@@ -561,9 +561,9 @@ class Simulateur(ctk.CTk):
                     self.after(100, attendre)
                 elif self.resultat is r and "s" in res:
                     s = res["s"]
-                    suite = (f" À {abs(beta):g}° sur route {self.route.get().lower()}, elle décroche dès "
+                    suite = (f" At {abs(beta):g}° on a {self.route.get().lower()} road, it loses grip from "
                              f"{s['part']:.0f} km/h ({NOM_CAT[s['comment']]})." if math.isfinite(s["part"]) else
-                             f" À {abs(beta):g}°, elle tient jusqu'à 200 km/h.")
+                             f" At {abs(beta):g}°, it holds up to 200 km/h.")
                     self._afficher_message(self._texte_verdict + suite, MARQUAGE)
                     self._ligne_seuil(s["part"])
             self.after(100, attendre)
@@ -577,7 +577,7 @@ class Simulateur(ctk.CTk):
         a, t = self.axes, r["t"]
         ok = np.isfinite(r["Gx"])
 
-        # trajectoire : couleur selon l'écart de dérive, voiture animée
+        # path: colour from the slip-angle difference, animated car
         p = a["position"]
         p.set_aspect("equal", adjustable="datalim")
         x, y, da = r["Gx"][ok], r["Gy"][ok], r["DA"][ok]
@@ -588,79 +588,79 @@ class Simulateur(ctk.CTk):
         seg = np.stack([np.column_stack([x[:-1], y[:-1]]), np.column_stack([x[1:], y[1:]])], axis=1)
         p.add_collection(LineCollection(seg, colors=list(cols[1:]), linewidths=3, capstyle="round"))
         p.plot(x[0], y[0], "o", color=MARQUAGE, ms=4, zorder=5)
-        p.annotate("départ", (x[0], y[0]), xytext=(5, -11), textcoords="offset points", color=POUSSIERE,
+        p.annotate("start", (x[0], y[0]), xytext=(5, -11), textcoords="offset points", color=POUSSIERE,
                    fontsize=7.5)
         self._art_voiture = [p.add_patch(Polygon(np.zeros((5, 2)) + [x[0], y[0]], closed=True, facecolor=MARQUAGE,
                                                  edgecolor=ASPHALTE, lw=1, zorder=6, animated=True))]
         self._art_voiture += [p.add_patch(Polygon(np.zeros((4, 2)) + [x[0], y[0]], closed=True, facecolor=ASPHALTE,
                                                   edgecolor=MARQUAGE, lw=0.6, zorder=7, animated=True))
                               for _ in range(4)]
-        p.legend(handles=[Line2D([], [], color=SOUS, lw=3, label="sous-virage"),
-                          Line2D([], [], color=SUR, lw=3, label="survirage"),
-                          Line2D([], [], color=AVANT, lw=0.8, label="roues avant"),
-                          Line2D([], [], color=ARRIERE, lw=0.8, label="roues arrière"),
-                          Patch(facecolor=MARQUAGE, label=f"voiture (×{ECHELLE_VOITURE:g})")],
+        p.legend(handles=[Line2D([], [], color=SOUS, lw=3, label="understeer"),
+                          Line2D([], [], color=SUR, lw=3, label="oversteer"),
+                          Line2D([], [], color=AVANT, lw=0.8, label="front wheels"),
+                          Line2D([], [], color=ARRIERE, lw=0.8, label="rear wheels"),
+                          Patch(facecolor=MARQUAGE, label=f"car (×{ECHELLE_VOITURE:g})")],
                  loc="best", fontsize=7)
         pad = ECHELLE_VOITURE * veh.L
         p.update_datalim([(np.nanmin(x) - pad, np.nanmin(y) - pad), (np.nanmax(x) + pad, np.nanmax(y) + pad)])
         p.autoscale_view()
 
-        # vitesse et braquage
+        # speed and steering
         v = a["vitesse"]
-        v.plot(t, r["u_consigne_kmh"], color=POUSSIERE, lw=1, ls=(0, (3, 2)), label="vitesse visée")
-        v.plot(t, r["u_kmh"], color=MARQUAGE, label="vitesse")
+        v.plot(t, r["u_consigne_kmh"], color=POUSSIERE, lw=1, ls=(0, (3, 2)), label="target speed")
+        v.plot(t, r["u_kmh"], color=MARQUAGE, label="speed")
         v.set_ylim(0, max(np.nanmax(r["u_consigne_kmh"]), 10) * 1.15)
         if self.expert.get():
             self.ax_braq.plot(t, r["beta_consigne_deg"], color=SABLE, lw=0.9, ls=(0, (3, 2)), alpha=0.7,
-                              label="braquage visé")
-        self.ax_braq.plot(t, r["beta_deg"], color=SABLE, lw=1.2, label="braquage")
+                              label="target steering")
+        self.ax_braq.plot(t, r["beta_deg"], color=SABLE, lw=1.2, label="steering")
         hs = v.get_legend_handles_labels()[0] + self.ax_braq.get_legend_handles_labels()[0]
-        if len(hs) <= 3:          # au-dessus du graphique, à droite du titre
+        if len(hs) <= 3:          # above the plot, right of the title
             v.legend(hs, [h.get_label() for h in hs], loc="lower right", bbox_to_anchor=(1, 1), ncol=len(hs),
                      borderaxespad=0.2, handlelength=1.2, columnspacing=0.7)
-        else:                     # 4 courbes : dans la zone vide, entre la vitesse et le braquage
+        else:                     # 4 curves: in the empty area between speed and steering
             v.legend(hs, [h.get_label() for h in hs], loc="center left", bbox_to_anchor=(0.01, 0.62), ncol=2,
                      handlelength=1.2, columnspacing=0.9, fontsize=7)
 
-        # adhérence utilisée
+        # grip in use
         u = a["adherence"]
         u.axhspan(90, 105, color=SUR, alpha=0.1, lw=0)
         u.axhline(90, color=SUR, lw=0.8, ls=(0, (3, 2)))
-        u.text(0.005, 91.5, "limite", transform=u.get_yaxis_transform(), color=SUR, fontsize=7.5, va="bottom")
-        u.plot(t, 100 * r["util_f"], color=AVANT, label="avant")
-        u.plot(t, 100 * r["util_r"], color=ARRIERE, label="arrière")
+        u.text(0.005, 91.5, "limit", transform=u.get_yaxis_transform(), color=SUR, fontsize=7.5, va="bottom")
+        u.plot(t, 100 * r["util_f"], color=AVANT, label="front")
+        u.plot(t, 100 * r["util_r"], color=ARRIERE, label="rear")
         u.set_ylim(0, 105)
         u.legend(loc="lower right", bbox_to_anchor=(1, 1), ncol=2, borderaxespad=0.2, handlelength=1.3)
         u.tick_params(labelbottom=False)
 
-        # pneus : courbe à charge statique et point de fonctionnement
+        # tyres: curve at static load and operating point
         f = a["forces"]
-        f.set_title(f"Pneus : force latérale (adhérence μ = {r['mu']:g})")
+        f.set_title(f"Tyres: lateral force (grip μ = {r['mu']:g})")
         Fzf, Fzr = veh.Fz
         mu = r["mu"]
         lim = max(math.degrees(math.atan(3 * mu * Fzf / veh.Cf)), math.degrees(math.atan(3 * mu * Fzr / veh.Cr)))
         amax = min(max(np.nanmax(np.abs(r["delta_f"])), np.nanmax(np.abs(r["delta_r"])), 0.5), 45)
         al = np.linspace(-1.15 * max(lim, amax), 1.15 * max(lim, amax), 400)
         f.plot(al, force_pneu(np.radians(al), veh.Cf, mu * Fzf), color=AVANT, lw=0.9, ls=(0, (3, 2)), alpha=0.6,
-               label="à charge statique")
+               label="at static load")
         f.plot(al, force_pneu(np.radians(al), veh.Cr, mu * Fzr), color=ARRIERE, lw=0.9, ls=(0, (3, 2)), alpha=0.6)
-        f.plot(r["delta_f"], r["Ff"], color=AVANT, lw=2.2, label="avant")
-        f.plot(r["delta_r"], r["Fr"], color=ARRIERE, lw=2.2, label="arrière")
+        f.plot(r["delta_f"], r["Ff"], color=AVANT, lw=2.2, label="front")
+        f.plot(r["delta_r"], r["Fr"], color=ARRIERE, lw=2.2, label="rear")
         f.axhline(0, color=GRAVIER, lw=0.6)
         f.set_xlim(al[0], al[-1])
         f.legend(loc="upper right", labelspacing=0.3, handlelength=1.4)
         self._pts_pneus = [f.plot([], [], "o", ms=7, color=c, mec=ASPHALTE, mew=1.5, zorder=5, animated=True)[0]
                            for c in (AVANT, ARRIERE)]
 
-        # écart de dérive
+        # slip-angle difference
         e = a["difference"]
         dd = np.nan_to_num(r["DA"])
         e.fill_between(t, dd, 0, where=dd >= 0, color=SOUS, alpha=0.4, lw=0, interpolate=True)
         e.fill_between(t, dd, 0, where=dd < 0, color=SUR, alpha=0.4, lw=0, interpolate=True)
         e.plot(t, r["DA"], color=MARQUAGE, lw=1.1)
         e.axhline(0, color=POUSSIERE, lw=0.7)
-        e.text(1.0, 1.02, "< 0 survirage", transform=e.transAxes, color=SUR, ha="right", va="bottom", fontsize=8)
-        e.text(0.72, 1.02, "> 0 sous-virage", transform=e.transAxes, color=SOUS, ha="right", va="bottom",
+        e.text(1.0, 1.02, "< 0 oversteer", transform=e.transAxes, color=SUR, ha="right", va="bottom", fontsize=8)
+        e.text(0.78, 1.02, "> 0 understeer", transform=e.transAxes, color=SOUS, ha="right", va="bottom",
                fontsize=8)
 
         self._curseurs = [ax.axvline(0, color=MARQUAGE, lw=0.8, alpha=0.7, animated=True) for ax in
@@ -677,13 +677,13 @@ class Simulateur(ctk.CTk):
         v = self.axes["vitesse"]
         if v_part < v.get_ylim()[1]:
             v.axhline(v_part, color=QUEUE, lw=1, ls="--")
-            v.text(0.005, v_part, f" décroche dès {v_part:.0f} km/h", color=QUEUE, va="bottom",
+            v.text(0.005, v_part, f" loses grip from {v_part:.0f} km/h", color=QUEUE, va="bottom",
                    transform=v.get_yaxis_transform(), fontsize=7.5)
             self.canvas.draw_idle()
 
     # ------------------------------------------------------------------ animation
     def _placer(self, t_sim: float) -> None:
-        """Met la voiture, les curseurs et les jauges à l'instant t_sim."""
+        """Puts the car, the cursors and the gauges at time t_sim."""
         r = self.resultat
         if r is None:
             return
@@ -707,9 +707,9 @@ class Simulateur(ctk.CTk):
         self._voyants_instant(i)
         self.l_temps.configure(text=f"t = {r['t'][i]:.1f} s")
         self.curseur_t.set(float(r["t"][i]))
-        if self._fond is None:                 # premier affichage : dessin complet (le fond est mémorisé)
+        if self._fond is None:                 # first display: full draw (the background is saved)
             self.canvas.draw_idle()
-        else:                                  # ensuite, on ne redessine que ce qui bouge
+        else:                                  # afterwards, only what moves is redrawn
             self.canvas.restore_region(self._fond)
             self._dessiner_animes()
             self.canvas.blit(self.fig.bbox)
@@ -726,7 +726,7 @@ class Simulateur(ctk.CTk):
             art.axes.draw_artist(art)
 
     def _voyants_instant(self, i: int) -> None:
-        """Voyants à l'instant i ; à la fin de la simulation, le verdict complet."""
+        """Warning lights at step i; at the end of the simulation, the full verdict."""
         r = self.resultat
         if i >= self.i_fin:
             etat = set(self.voyants_final)
@@ -782,7 +782,7 @@ class Simulateur(ctk.CTk):
             self.arreter_animation()
             self._placer(float(valeur))
 
-    # ------------------------------------------------------------------ carte des comportements
+    # ------------------------------------------------------------------ behaviour map
     def _changer_onglet(self) -> None:
         carte_visible = self.onglet.get() == ONGLET_CARTE
         self.arreter_animation()
@@ -799,7 +799,7 @@ class Simulateur(ctk.CTk):
         self._maj_carte()
 
     def _maj_carte(self) -> None:
-        """Calcule la carte en arrière-plan (1 à 3 s) quand le véhicule, la manœuvre, l'ABS ou la durée changent."""
+        """Computes the map in the background (2 to 5 s) when the vehicle, manoeuvre, aids or duration change."""
         if not hasattr(self, "onglet") or self.onglet.get() != ONGLET_CARTE:
             return
         try:
@@ -832,13 +832,13 @@ class Simulateur(ctk.CTk):
         g = fig.add_gridspec(1, 2, width_ratios=[1.45, 1])
         ax, ax2 = fig.add_subplot(g[0]), fig.add_subplot(g[1])
         route = ROUTES_NOMS[self.route.get()]
-        ax.set_title(f"{self.veh.nom}, {self.manoeuvre.get().lower()}, route {self.route.get().lower()}"
-                     + ("" if self.abs.get() else ", sans aides") + (", conducteur expert" if self.expert.get() else ""))
-        ax2.set_title("Vitesse d'entrée à laquelle la voiture décroche")
+        ax.set_title(f"{self.veh.nom}, {self.manoeuvre.get().lower()}, {self.route.get().lower()} road"
+                     + ("" if self.abs.get() else ", no aids") + (", expert driver" if self.expert.get() else ""))
+        ax2.set_title("Entry speed at which the car loses grip")
         if self.carte is None:
             for a in (ax, ax2):
                 a.tick_params(labelbottom=False, labelleft=False, length=0)
-            ax.text(0.5, 0.5, "Calcul de la carte…", transform=ax.transAxes, ha="center", va="center",
+            ax.text(0.5, 0.5, "Computing the map…", transform=ax.transAxes, ha="center", va="center",
                     color=POUSSIERE, fontsize=11)
             self.canvas_carte.draw_idle()
             return
@@ -849,7 +849,7 @@ class Simulateur(ctk.CTk):
                   cmap=ListedColormap([COUL_CAT[c] for c in CATEGORIES]), vmin=-0.5, vmax=len(CATEGORIES) - 0.5,
                   extent=[V_CARTE[0] - dv / 2, V_CARTE[-1] + dv / 2, B_CARTE[0] - db / 2, B_CARTE[-1] + db / 2])
         ax.grid(False)
-        ax.set(xlabel="Vitesse d'entrée (km/h)", ylabel="Braquage des roues (°)")
+        ax.set(xlabel="Entry speed (km/h)", ylabel="Wheel steering angle (°)")
         presentes = [c for c in CATEGORIES if np.any(cats == c)]
         ax.legend(handles=[Patch(facecolor=COUL_CAT[c], label=NOM_CAT[c]) for c in presentes],
                   loc="upper center", bbox_to_anchor=(0.5, -0.11), ncol=len(presentes), handlelength=1.1,
@@ -859,29 +859,29 @@ class Simulateur(ctk.CTk):
             vlim = np.array([V_CARTE[np.flatnonzero(l)[0]] if l.any() else np.nan for l in part])
             ax2.plot(vlim, B_CARTE, color=COUL_ROUTE[cle], lw=2.6 if cle == route else 1.3,
                      alpha=1 if cle == route else 0.75, label=nom, marker="o" if cle == route else None, ms=3)
-        ax2.set(xlabel="Vitesse d'entrée (km/h)", ylabel="Braquage des roues (°)",
+        ax2.set(xlabel="Entry speed (km/h)", ylabel="Wheel steering angle (°)",
                 xlim=(0, V_CARTE[-1] + dv / 2), ylim=(B_CARTE[0] - db / 2, B_CARTE[-1] + db / 2))
-        ax2.legend(loc="upper right", title="route", title_fontsize=7.5).get_title().set_color(POUSSIERE)
-        ax2.text(0.02, 0.02, "à gauche de la courbe, la voiture tient la route", transform=ax2.transAxes,
+        ax2.legend(loc="upper right", title="road", title_fontsize=7.5).get_title().set_color(POUSSIERE)
+        ax2.text(0.02, 0.02, "left of the curve, the car keeps its grip", transform=ax2.transAxes,
                  color=POUSSIERE, fontsize=7.5)
         v, b = self.vitesse.get(), abs(self.roues.get())
         for a in (ax, ax2):
             a.plot(v, b, "o", ms=12, mfc="none", mec=MARQUAGE, mew=2, zorder=5)
             a.plot(v, b, "o", ms=3, color=MARQUAGE, zorder=5)
-        ax.annotate("vos réglages", (v, b), xytext=(9, 9), textcoords="offset points", color=MARQUAGE, fontsize=8)
+        ax.annotate("your settings", (v, b), xytext=(9, 9), textcoords="offset points", color=MARQUAGE, fontsize=8)
         self.canvas_carte.draw_idle()
 
-    # ------------------------------------------------------------------ éditeur de véhicule
+    # ------------------------------------------------------------------ vehicle editor
     def ouvrir_editeur(self) -> None:
         if self._editeur is not None and self._editeur.winfo_exists():
             self._editeur.focus()
             return
         v = self.veh
         win = self._editeur = ctk.CTkToplevel(self, fg_color=ASPHALTE)
-        win.title("Modifier le véhicule")
+        win.title("Edit the vehicle")
         win.geometry("430x560+40+10")
         win.transient(self)
-        ctk.CTkLabel(win, text=f"À partir de : {v.nom}", font=(F_GRAS, 16), text_color=MARQUAGE,
+        ctk.CTkLabel(win, text=f"Based on: {v.nom}", font=(F_GRAS, 16), text_color=MARQUAGE,
                      anchor="w").pack(fill="x", padx=16, pady=(14, 0))
         bas = ctk.CTkFrame(win, fg_color="transparent")
         bas.pack(side="bottom", fill="x", padx=16, pady=(4, 14))
@@ -896,37 +896,37 @@ class Simulateur(ctk.CTk):
         def construire() -> Vehicule:
             L, rep = champs["L"].get(), champs["rep"].get() / 100
             m = champs["m"].get()
-            return v.modifier(nom="Véhicule personnalisé", m=m, Lf=L * (1 - rep), Lr=L * rep,
+            return v.modifier(nom="Custom vehicle", m=m, Lf=L * (1 - rep), Lr=L * rep,
                               Iz=v.Iz * (m / v.m) * (L / v.L) ** 2, h=champs["h"].get(), voie=champs["voie"].get(),
                               Cf=champs["Cf"].get(), Cr=champs["Cr"].get(), roulis_av=champs["roulis"].get() / 100,
                               freinage_av=champs["frein"].get() / 100, acc_max=champs["acc"].get(),
                               puissance=champs["P"].get(),
                               transmission=TRANSMISSIONS[trans.get()] if trans else v.transmission, image=None,
-                              description="Réglé dans l'éditeur.")
+                              description="Set up in the editor.")
 
         def maj_resume():
             if len(champs) < 11:
                 return
             w = construire()
-            tend = ("sous-vireuse (ξ1 > 0)" if w.xi1 > 0 else
-                    f"survireuse (ξ1 < 0), instable au-delà de {w.u_crit() * 3.6:.0f} km/h")
-            resume.configure(text=f"Tendance en régime linéaire : {tend}.\n"
-                                  f"La roue intérieure décolle à {w.ay_renversement / 9.81:.2f} g.")
+            tend = ("understeers (ξ1 > 0)" if w.xi1 > 0 else
+                    f"oversteers (ξ1 < 0), unstable above {w.u_crit() * 3.6:.0f} km/h")
+            resume.configure(text=f"Tendency in the linear range: {tend}.\n"
+                                  f"The inner wheel lifts at {w.ay_renversement / 9.81:.2f} g.")
 
         for cle, titre, de, a, pas, val, unite, fmt in (
-                ("m", "Masse", 100, 4000, 10, v.m, "kg", "{:.0f}"),
-                ("rep", "Poids sur l'avant", 30, 70, 1, 100 * v.repartition_av, "%", "{:.0f}"),
-                ("L", "Empattement", 1.0, 4.5, 0.01, v.L, "m", "{:.2f}"),
-                ("h", "Hauteur du centre de gravité", 0.3, 1.0, 0.01, v.h, "m", "{:.2f}"),
-                ("voie", "Voie (écartement des roues)", 0.8, 2.0, 0.01, v.voie, "m", "{:.2f}"),
-                ("Cf", "Rigidité de dérive avant", 20000, 300000, 1000, v.Cf, "N/rad", "{:,.0f}"),
-                ("Cr", "Rigidité de dérive arrière", 20000, 300000, 1000, v.Cr, "N/rad", "{:,.0f}"),
-                ("roulis", "Transfert latéral repris par l'avant", 25, 75, 1, 100 * v.roulis_av, "%", "{:.0f}"),
-                ("frein", "Freinage sur l'avant", 40, 80, 1, 100 * v.freinage_av, "%", "{:.0f}"),
-                ("acc", "Accélération maximale (couple)", 1, 12, 0.1, v.acc_max, "m/s²", "{:.1f}"),
-                ("P", "Puissance du moteur", 10, 500, 1, min(v.puissance, 500), "kW", "{:.0f}")):
+                ("m", "Mass", 100, 4000, 10, v.m, "kg", "{:.0f}"),
+                ("rep", "Weight on the front", 30, 70, 1, 100 * v.repartition_av, "%", "{:.0f}"),
+                ("L", "Wheelbase", 1.0, 4.5, 0.01, v.L, "m", "{:.2f}"),
+                ("h", "Centre of gravity height", 0.3, 1.0, 0.01, v.h, "m", "{:.2f}"),
+                ("voie", "Track width", 0.8, 2.0, 0.01, v.voie, "m", "{:.2f}"),
+                ("Cf", "Front cornering stiffness", 20000, 300000, 1000, v.Cf, "N/rad", "{:,.0f}"),
+                ("Cr", "Rear cornering stiffness", 20000, 300000, 1000, v.Cr, "N/rad", "{:,.0f}"),
+                ("roulis", "Lateral load transfer taken by the front", 25, 75, 1, 100 * v.roulis_av, "%", "{:.0f}"),
+                ("frein", "Braking on the front", 40, 80, 1, 100 * v.freinage_av, "%", "{:.0f}"),
+                ("acc", "Maximum acceleration (torque)", 1, 12, 0.1, v.acc_max, "m/s²", "{:.1f}"),
+                ("P", "Engine power", 10, 500, 1, min(v.puissance, 500), "kW", "{:.0f}")):
             champs[cle], _maj = self._curseur(zone, titre, de, a, pas, val, unite, maj_resume, fmt)
-        self._titre(zone, "Roues motrices")
+        self._titre(zone, "Driven wheels")
         trans = self._segments(zone, list(TRANSMISSIONS), lambda _v: maj_resume())
         trans.set(next(k for k, t in TRANSMISSIONS.items() if t == v.transmission))
         trans.pack(fill="x")
@@ -938,16 +938,16 @@ class Simulateur(ctk.CTk):
             self.choisir_vehicule(w.nom)
             win.destroy()
 
-        ctk.CTkButton(bas, text="Annuler", width=100, height=36, font=(F_GRAS, 13), fg_color=PANNEAU,
+        ctk.CTkButton(bas, text="Cancel", width=100, height=36, font=(F_GRAS, 13), fg_color=PANNEAU,
                       hover_color=GRAVIER, border_width=1, border_color=GRAVIER, text_color=MARQUAGE,
                       command=win.destroy).pack(side="left")
-        ctk.CTkButton(bas, text="Utiliser ce véhicule", height=36, font=(F_GRAS, 13), fg_color=LANCER,
+        ctk.CTkButton(bas, text="Use this vehicle", height=36, font=(F_GRAS, 13), fg_color=LANCER,
                       hover_color="#38B56B", command=appliquer).pack(side="right")
         self._appliquer_editeur = appliquer
         maj_resume()
         win.after(200, win.lift)
 
-    # ------------------------------------------------------------------ effacer, enregistrer
+    # ------------------------------------------------------------------ clear, save
     def effacer(self) -> None:
         self.arreter_animation()
         self.resultat = None
@@ -956,14 +956,14 @@ class Simulateur(ctk.CTk):
         for ax in list(self.axes.values()) + [self.ax_braq]:
             ax.tick_params(labelbottom=False, labelleft=False, labelright=False, length=0)
         self.ax_braq.set_ylabel("")
-        self.axes["position"].text(0.5, 0.5, "Réglez la voiture et la route,\npuis appuyez sur Lancer.",
+        self.axes["position"].text(0.5, 0.5, "Set up the car and the road,\nthen press Run.",
                                    transform=self.axes["position"].transAxes, ha="center", va="center",
                                    color=POUSSIERE, fontsize=11)
         self.etat_voyant = set()
         if hasattr(self, "toile"):
             self._dessiner_voyants()
             self._dessiner_jauges()
-            self._afficher_message("Prêt. Appuyez sur Lancer.")
+            self._afficher_message("Ready. Press Run.")
         self.l_temps.configure(text="")
         self.curseur_t.set(0)
         self.canvas.draw_idle()
@@ -975,12 +975,12 @@ class Simulateur(ctk.CTk):
             for cle, titre in TITRES.items():
                 m.add_command(label=titre, command=lambda c=cle: self.enregistrer([c]))
             m.add_separator()
-            m.add_command(label="Tous les graphiques", command=lambda: self.enregistrer(list(TITRES)))
-            m.add_command(label="Vue complète", command=lambda: self.enregistrer([]))
+            m.add_command(label="All plots", command=lambda: self.enregistrer(list(TITRES)))
+            m.add_command(label="Full view", command=lambda: self.enregistrer([]))
         if self.carte is not None:
             m.add_command(label=ONGLET_CARTE, command=lambda: self.enregistrer(["carte"]))
         if m.index("end") is None:
-            self._afficher_message("Lancez d'abord une simulation pour pouvoir enregistrer les graphiques.", QUEUE)
+            self._afficher_message("Run a simulation first to be able to save the plots.", QUEUE)
             return
         m.tk_popup(self.b_save.winfo_rootx(), self.b_save.winfo_rooty() + self.b_save.winfo_height())
 
@@ -989,15 +989,15 @@ class Simulateur(ctk.CTk):
         veh = "".join(ch for ch in self.veh.nom.lower().replace(" ", "_") if ch.isalnum() or ch == "_")
         scen = MANOEUVRES[self.manoeuvre.get()]
         if cles == ["carte"]:
-            p = SORTIE / f"{veh}_{scen}_carte.png"
+            p = SORTIE / f"{veh}_{scen}_map.png"
             self.fig_carte.savefig(p, dpi=170)
-            self._afficher_message("Enregistré dans resultats/ : " + p.name, MARQUAGE)
+            self._afficher_message("Saved in resultats/: " + p.name, MARQUAGE)
             return
         base = f"{veh}_{ROUTES_NOMS[self.route.get()]}_{scen}_{self.vitesse.get():g}kmh_{self.roues.get():g}deg"
         rendu = self.canvas.get_renderer()
         noms = []
         if not cles:
-            p = SORTIE / f"{base}_complet.png"
+            p = SORTIE / f"{base}_full.png"
             self.fig.savefig(p, dpi=170)
             noms.append(p.name)
         for c in cles:
@@ -1008,7 +1008,7 @@ class Simulateur(ctk.CTk):
             p = SORTIE / f"{base}_{c}.png"
             self.fig.savefig(p, dpi=170, bbox_inches=box)
             noms.append(p.name)
-        self._afficher_message("Enregistré dans resultats/ : " + (noms[0] if len(noms) == 1 else f"{len(noms)} images"),
+        self._afficher_message("Saved in resultats/: " + (noms[0] if len(noms) == 1 else f"{len(noms)} images"),
                                MARQUAGE)
 
     def quitter(self) -> None:
